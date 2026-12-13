@@ -12,7 +12,8 @@ Catálogo responsivo de produtos de beleza Natura, Avon e O Boticário. O client
 - Área administrativa para cadastrar, editar e remover produtos.
 - Imagens de produtos armazenadas em uma loja pública do Vercel Blob.
 - Checkout via WhatsApp com produtos, quantidades, valores, endereço e forma de pagamento.
-- Consulta de CEP pelo ViaCEP para sugerir o endereço.
+- Entrega híbrida: programada com taxa fixa por faixa de distância em linha reta a partir da loja (até 5 km: R$ 10; 5–10 km: R$ 15; 10–15 km: R$ 20; 15–20 km: R$ 25; acima de 20 km ou sem distância calculável: valor a confirmar no WhatsApp), imediata via Uber pelo valor do aplicativo confirmado no WhatsApp antes do envio, ou retirada gratuita sem endereço. Em pedidos a partir de R$ 200, a programada é gratuita até 10 km e tem desconto de R$ 15 acima disso; na imediata, a loja cobre até R$ 15 do Uber e o cliente paga apenas a diferença.
+- Consulta de CEP pelo ViaCEP para sugerir o endereço e estimativa de distância com geocodificação pelo Nominatim/OpenStreetMap, com alternativa de valor a confirmar quando a distância não puder ser calculada.
 - Link do endereço no Google Maps e opção de incluir a localização atual, somente após autorização do cliente.
 - Página pública com informações de entrega, trocas e privacidade.
 
@@ -23,6 +24,7 @@ Catálogo responsivo de produtos de beleza Natura, Avon e O Boticário. O client
 - Banco de dados do catálogo: Neon Serverless (PostgreSQL).
 - Armazenamento de imagens enviadas: Vercel Blob.
 - Consulta de CEP: API pública do ViaCEP.
+- Geocodificação do endereço para estimar a distância de entrega: Nominatim/OpenStreetMap, sem chave de API.
 - Pedidos: link do WhatsApp com mensagem preenchida.
 
 ## Estrutura do projeto
@@ -30,6 +32,9 @@ Catálogo responsivo de produtos de beleza Natura, Avon e O Boticário. O client
 ```text
 api/
   _lib/adminAuth.js   Assinatura e validação das sessões administrativas
+  _lib/delivery.js    Regras da entrega híbrida: faixas, desconto e distância
+  _lib/orderSchema.js Esquema e migrações aditivas da tabela de pedidos
+  _lib/orderValidation.js Validação dos dados, modalidade e totais do pedido
   auth/login.js       Validação de credenciais e criação da sessão
   auth/session.js     Verificação da sessão atual
   auth/logout.js      Encerramento da sessão
@@ -149,7 +154,7 @@ O frontend aguarda o upload da imagem antes de salvar o produto. Se o upload fal
 2. Se a API estiver indisponível, usa os produtos padrão e o cache local do navegador como alternativa de visualização.
 3. O cliente pode filtrar por marca/categoria e pesquisar pelo nome ou descrição.
 4. O carrinho fica no `localStorage` do navegador; não é compartilhado entre dispositivos.
-5. No checkout, o CEP pode preencher rua, bairro e cidade. O cliente confirma o endereço e informa o número.
+5. No checkout, o cliente escolhe entrega programada, entrega imediata via Uber ou retirada. Nas entregas, o CEP pode preencher rua, bairro e cidade; o cliente confirma o endereço e informa o número para estimar a distância e a taxa da programada. Na retirada, o endereço não é exigido.
 6. O cliente precisa autorizar o armazenamento dos dados de contato e entrega para registrar o pedido. A localização só é armazenada quando ele a solicita e concede permissão.
 7. Ao finalizar, o servidor valida disponibilidade e preços atuais, registra o pedido e devolve um número. Só então o site abre o WhatsApp com esse número e os valores confirmados. Se o registro falhar, o carrinho permanece intacto para nova tentativa.
 8. A consultora acompanha e atualiza os pedidos no painel administrativo. Ao receber o pedido, as unidades são reservadas por uma hora; ao confirmar, são baixadas do estoque. Cancelamentos liberam reservas e cancelamentos após confirmação devolvem as unidades.
@@ -174,7 +179,8 @@ O projeto é publicado na Vercel a partir da branch `main` do GitHub. Após envi
 
 ## Observações
 
-- Os produtos iniciais e as configurações de entrega e WhatsApp ficam em `frontend/js/data.js`; o catálogo persistente usado em produção fica no banco Neon.
+- Os produtos iniciais e as configurações de entrega e WhatsApp ficam em `frontend/js/data.js`; o catálogo persistente usado em produção fica no banco Neon. As regras de entrega também existem em `api/_lib/delivery.js`, onde o servidor recalcula a taxa — ao alterar faixas, limite de benefício ou coordenadas da loja, atualize os dois lados para manter tela, API e mensagem do WhatsApp consistentes.
+- O CEP é consultado no ViaCEP e o endereço é geocodificado no Nominatim/OpenStreetMap apenas para estimar a distância em linha reta; se a estimativa falhar ou passar de 20 km, a entrega programada fica como valor a confirmar no WhatsApp, sem taxa automática.
 - O filtro aceita as marcas Natura, Avon e O Boticário. Os produtos de O Boticário devem ser cadastrados pela área administrativa; não há itens dessa marca na lista inicial de produtos.
-- O CEP é consultado no ViaCEP. A localização precisa do aparelho depende de permissão do cliente e de contexto seguro (HTTPS ou `localhost`).
+- A localização precisa do aparelho depende de permissão do cliente e de contexto seguro (HTTPS ou `localhost`).
 - Não adicione senhas, tokens, strings de conexão ou dados pessoais de clientes aos arquivos versionados.
