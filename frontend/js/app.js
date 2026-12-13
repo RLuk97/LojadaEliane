@@ -701,45 +701,65 @@ async function geocodeDeliveryAddress() {
   if (getDeliveryMethod() === 'pickup') return;
   const cep = document.getElementById('checkoutCep')?.value.replace(/\D/g, '') || '';
   const address = document.getElementById('checkoutAddress')?.value.trim() || '';
-  const number = document.getElementById('checkoutNumber')?.value.trim() || '';
-  let query = '';
-  if (address && number) query = `${address}, ${number}, ${cep}, Brasil`;
-  else if (address && cep.length === 8) query = `${address}, ${cep}, Brasil`;
-  else if (cep.length === 8 && checkoutCepData) {
-    query = [cep, checkoutCepData.bairro, checkoutCepData.localidade,
-      checkoutCepData.uf, 'Brasil'].filter(Boolean).join(', ');
-  } else if (cep.length === 8) query = `${cep}, Brasil`;
-  if (!query) return;
+  const rawNumber = document.getElementById('checkoutNumber')?.value.trim() || '';
+  // "X", "S/N" e afins atrapalham a busca; só usa número que começa com dígito.
+  const number = /^\d/.test(rawNumber) ? rawNumber : '';
+  const bairro = checkoutCepData?.bairro || '';
+  const cidade = checkoutCepData?.localidade || '';
+  const uf = checkoutCepData?.uf || '';
+
+  // Tenta do endereço mais específico para o mais genérico. Se uma busca
+  // não localizar (rua nova, número inexistente no mapa etc.), cai para a
+  // próxima em vez de desistir e deixar a taxa "a confirmar".
+  const queries = [];
+  if (address && number) queries.push(`${address}, ${number}, ${cep}, Brasil`);
+  if (address && cep.length === 8) queries.push(`${address}, ${cep}, Brasil`);
+  if (address && cidade) queries.push(`${address}, ${cidade}, ${uf}, Brasil`);
+  if (cep.length === 8 && bairro && cidade) {
+    queries.push([cep, bairro, cidade, uf, 'Brasil'].filter(Boolean).join(', '));
+  }
+  if (bairro && cidade) queries.push(`${bairro}, ${cidade}, ${uf}, Brasil`);
+  if (cep.length === 8) queries.push(`${cep}, Brasil`);
+  const uniqueQueries = [...new Set(queries.filter(Boolean))];
+  if (uniqueQueries.length === 0) return;
 
   const requestId = ++checkoutGeocodeRequestId;
   const status = document.getElementById('deliveryEstimateStatus');
   if (status) status.textContent = 'Calculando a distância da entrega...';
-  try {
-    const params = new URLSearchParams({
-      format: 'jsonv2', limit: '1', countrycodes: 'br', q: query,
-    });
-    const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
-      headers: { 'Accept-Language': 'pt-BR' },
-    });
-    if (!response.ok) throw new Error(`Geocodificação falhou (HTTP ${response.status}).`);
-    const results = await response.json();
-    if (requestId !== checkoutGeocodeRequestId) return;
-    const latitude = Number(results?.[0]?.lat);
-    const longitude = Number(results?.[0]?.lon);
-    const distanceKm = Number.isFinite(latitude) && Number.isFinite(longitude)
-      ? haversineKm(CONFIG.delivery.storeLatitude, CONFIG.delivery.storeLongitude,
-        latitude, longitude)
-      : null;
-    // Resultado implausível para a região de Manaus: trata como não localizado.
-    if (distanceKm === null || distanceKm > 80) throw new Error('Endereço não localizado.');
-    checkoutDeliveryCoordinates = { latitude, longitude };
-    if (status) status.textContent = `Distância estimada: ${formatDistanceKm(distanceKm)}.`;
-  } catch {
-    if (requestId !== checkoutGeocodeRequestId) return;
-    checkoutDeliveryCoordinates = null;
-    if (status) {
-      status.textContent = 'Não foi possível estimar a distância; a entrega será confirmada no WhatsApp.';
+
+  for (const query of uniqueQueries) {
+    try {
+      const params = new URLSearchParams({
+        format: 'jsonv2', limit: '1', countrycodes: 'br', q: query,
+      });
+      const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
+        headers: { 'Accept-Language': 'pt-BR' },
+      });
+      if (requestId !== checkoutGeocodeRequestId) return;
+      if (!response.ok) continue;
+      const results = await response.json();
+      if (requestId !== checkoutGeocodeRequestId) return;
+      const latitude = Number(results?.[0]?.lat);
+      const longitude = Number(results?.[0]?.lon);
+      const distanceKm = Number.isFinite(latitude) && Number.isFinite(longitude)
+        ? haversineKm(CONFIG.delivery.storeLatitude, CONFIG.delivery.storeLongitude,
+          latitude, longitude)
+        : null;
+      // Resultado implausível para a região de Manaus: tenta a próxima busca.
+      if (distanceKm === null || distanceKm > 80) continue;
+      checkoutDeliveryCoordinates = { latitude, longitude };
+      if (status) status.textContent = `Distância estimada: ${formatDistanceKm(distanceKm)}.`;
+      renderCheckoutSummary();
+      return;
+    } catch {
+      if (requestId !== checkoutGeocodeRequestId) return;
+      // Falha de rede numa tentativa não impede as próximas.
     }
+  }
+
+  checkoutDeliveryCoordinates = null;
+  if (status) {
+    status.textContent = 'Não foi possível estimar a distância; a entrega será confirmada no WhatsApp.';
   }
   renderCheckoutSummary();
 }
@@ -907,6 +927,13 @@ async function handleCheckout(e) {
   if (!consent) {
     showNotification('Autorize o uso dos dados para registrar o pedido.', 'error');
     return;
+  }
+
+  // Se a cliente finalizar antes da cotação terminar, espera a distância
+  // ser calculada para a taxa já ir fechada no pedido e na mensagem.
+  if (getDeliveryMethod() !== 'pickup' && !checkoutDeliveryCoordinates) {
+    clearTimeout(checkoutGeocodeTimer);
+    await geocodeDeliveryAddress();
   }
 
   checkoutSubmitting = true;
