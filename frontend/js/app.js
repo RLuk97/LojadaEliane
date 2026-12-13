@@ -14,6 +14,10 @@ let checkoutCoordinates = null;
 let checkoutRequestId = null;
 let checkoutSubmitting = false;
 let checkoutCepAutofilledAddress = '';
+let checkoutCepData = null;
+let checkoutDeliveryCoordinates = null;
+let checkoutGeocodeRequestId = 0;
+let checkoutGeocodeTimer = null;
 let checkoutCepRequestId = 0;
 let lastCheckoutCepLookup = '';
 let imageUploadPromise = Promise.resolve();
@@ -517,13 +521,12 @@ function renderCartItems() {
 function updateCartTotals() {
   const isEmpty = cart.length === 0;
   const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-  const deliveryFee = isEmpty || subtotal >= CONFIG.freeDeliveryThreshold ? 0 : CONFIG.deliveryFee;
-  const total = subtotal + deliveryFee;
-  
+
   document.getElementById('cartSubtotal').textContent = formatPrice(subtotal);
-  document.getElementById('cartDelivery').textContent = formatPrice(deliveryFee);
-  document.getElementById('cartTotal').textContent = formatPrice(total);
-  
+  document.getElementById('cartDelivery').textContent = isEmpty ? formatPrice(0) : 'a calcular';
+  document.getElementById('cartTotalLabel').textContent = isEmpty ? 'Total:' : 'Total parcial:';
+  document.getElementById('cartTotal').textContent = formatPrice(subtotal);
+
   const deliveryInfo = document.getElementById('deliveryInfo');
   deliveryInfo.hidden = isEmpty;
   if (isEmpty) {
@@ -531,14 +534,209 @@ function updateCartTotals() {
     deliveryInfo.classList.remove('free');
     return;
   }
-  if (deliveryFee === 0) {
-    deliveryInfo.innerHTML = '🎉 <strong>Parabéns!</strong> Você ganhou frete GRÁTIS!';
+  const { freeDeliveryThreshold, discount } = CONFIG.delivery;
+  if (subtotal >= freeDeliveryThreshold) {
+    deliveryInfo.innerHTML = '🎉 <strong>Pedido a partir de ' + formatPrice(freeDeliveryThreshold)
+      + ':</strong> entrega programada grátis até 10 km e até ' + formatPrice(discount)
+      + ' de desconto nas demais entregas. Escolha a opção no checkout.';
     deliveryInfo.classList.add('free');
   } else {
-    const remaining = CONFIG.freeDeliveryThreshold - subtotal;
-    deliveryInfo.innerHTML = `Faltam <strong>${formatPrice(remaining)}</strong> para frete grátis`;
+    const remaining = freeDeliveryThreshold - subtotal;
+    deliveryInfo.innerHTML = `Entrega programada a partir de <strong>${formatPrice(CONFIG.delivery.scheduledBands[0][1])}</strong> conforme a distância. Faltam <strong>${formatPrice(remaining)}</strong> para frete grátis na programada até 10 km.`;
     deliveryInfo.classList.remove('free');
   }
+}
+
+
+// Entrega híbrida (regras em CONFIG.delivery; espelho de api/_lib/delivery.js)
+function getDeliveryMethod() {
+  return document.querySelector('input[name="delivery"]:checked')?.value || 'scheduled';
+}
+
+function haversineKm(latitudeA, longitudeA, latitudeB, longitudeB) {
+  const toRadians = degrees => degrees * Math.PI / 180;
+  const deltaLatitude = toRadians(latitudeB - latitudeA);
+  const deltaLongitude = toRadians(longitudeB - longitudeA);
+  const a = Math.sin(deltaLatitude / 2) ** 2
+    + Math.cos(toRadians(latitudeA)) * Math.cos(toRadians(latitudeB))
+    * Math.sin(deltaLongitude / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function scheduledBaseFee(distanceKm) {
+  if (!Number.isFinite(distanceKm) || distanceKm < 0) return null;
+  const band = CONFIG.delivery.scheduledBands.find(([maxKm]) => distanceKm <= maxKm);
+  return band ? band[1] : null;
+}
+
+function calculateDeliveryQuote(subtotal) {
+  const method = getDeliveryMethod();
+  const { storeLatitude, storeLongitude, freeDeliveryThreshold, discount,
+    freeScheduledMaxDistanceKm } = CONFIG.delivery;
+  const distanceKm = checkoutDeliveryCoordinates
+    ? haversineKm(storeLatitude, storeLongitude,
+      checkoutDeliveryCoordinates.latitude, checkoutDeliveryCoordinates.longitude)
+    : null;
+  const baseFee = scheduledBaseFee(distanceKm);
+  const quote = { method, distanceKm, baseFee, fee: null, status: 'to_confirm', discount: 0 };
+
+  if (method === 'pickup') {
+    quote.fee = 0;
+    quote.status = 'pickup';
+  } else if (method === 'immediate') {
+    if (subtotal >= freeDeliveryThreshold) quote.discount = discount;
+  } else if (baseFee !== null) {
+    if (subtotal >= freeDeliveryThreshold && distanceKm <= freeScheduledMaxDistanceKm) {
+      quote.fee = 0;
+      quote.status = 'free';
+      quote.discount = baseFee;
+    } else if (subtotal >= freeDeliveryThreshold) {
+      quote.fee = Math.max(0, baseFee - discount);
+      quote.status = quote.fee === 0 ? 'free' : 'fixed';
+      quote.discount = baseFee - quote.fee;
+    } else {
+      quote.fee = baseFee;
+      quote.status = 'fixed';
+    }
+  }
+  quote.total = subtotal + (quote.fee ?? 0);
+  quote.totalIsPartial = quote.fee === null;
+  return quote;
+}
+
+function formatDistanceKm(distanceKm) {
+  return `${distanceKm.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km`;
+}
+
+function deliveryQuoteNotes(quote, subtotal) {
+  const notes = [];
+  const { freeDeliveryThreshold, discount } = CONFIG.delivery;
+  if (quote.method === 'pickup') {
+    notes.push('Retirada na loja, sem taxa. Combinamos o horário pelo WhatsApp.');
+    return notes;
+  }
+  if (Number.isFinite(quote.distanceKm)) {
+    notes.push(`Distância estimada: ${formatDistanceKm(quote.distanceKm)} (em linha reta).`);
+  }
+  if (quote.method === 'immediate') {
+    notes.push('O valor do Uber é confirmado no WhatsApp antes do envio; você só paga depois de aprovar o total.');
+    if (quote.baseFee !== null) {
+      notes.push(`Referência: a entrega programada para essa distância seria ${formatPrice(quote.baseFee)} (estimativa; o valor final é o do Uber).`);
+    }
+    if (subtotal >= freeDeliveryThreshold) {
+      notes.push(`Neste pedido a loja cobre até ${formatPrice(discount)} do Uber; se custar mais, você paga só a diferença.`);
+    }
+  } else if (quote.status === 'to_confirm') {
+    notes.push(Number.isFinite(quote.distanceKm)
+      ? 'Acima de 20 km, o valor da entrega é confirmado no WhatsApp.'
+      : 'Não foi possível estimar a distância; o valor da entrega é confirmado no WhatsApp.');
+  } else if (quote.status === 'free') {
+    notes.push(`Frete grátis na entrega programada até 10 km em pedidos a partir de ${formatPrice(freeDeliveryThreshold)}.`);
+  } else if (quote.discount > 0) {
+    notes.push(`Desconto de ${formatPrice(quote.discount)} na entrega programada aplicado (pedido a partir de ${formatPrice(freeDeliveryThreshold)}).`);
+  }
+  if (subtotal < freeDeliveryThreshold && quote.method === 'scheduled') {
+    notes.push(`Faltam ${formatPrice(freeDeliveryThreshold - subtotal)} para frete grátis na programada até 10 km.`);
+  }
+  return notes;
+}
+
+function renderCheckoutSummary() {
+  const summary = document.getElementById('checkoutSummary');
+  if (!summary) return;
+  const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const quote = calculateDeliveryQuote(subtotal);
+  const deliveryLabels = {
+    scheduled: 'Entrega programada',
+    immediate: 'Entrega imediata via Uber',
+    pickup: 'Retirada na loja',
+  };
+  const deliveryValue = quote.fee === null
+    ? 'a confirmar'
+    : quote.fee === 0 ? 'GRÁTIS' : formatPrice(quote.fee);
+  const notes = deliveryQuoteNotes(quote, subtotal);
+
+  summary.innerHTML = `
+    <div class="checkout-summary-item">
+      <span>${cart.reduce((sum, item) => sum + item.quantity, 0)} itens</span>
+      <span>${formatPrice(subtotal)}</span>
+    </div>
+    <div class="checkout-summary-item">
+      <span>${deliveryLabels[quote.method]}</span>
+      <span style="color: ${quote.fee === 0 ? 'var(--success)' : ''}">${deliveryValue}</span>
+    </div>
+    <div class="checkout-summary-item total">
+      <span>${quote.totalIsPartial ? 'Total parcial' : 'Total'}</span>
+      <span>${formatPrice(quote.total)}</span>
+    </div>
+    ${notes.map(note => `<p class="checkout-summary-note">${note}</p>`).join('')}
+  `;
+}
+
+function handleDeliveryMethodChange() {
+  const isPickup = getDeliveryMethod() === 'pickup';
+  const addressFields = document.getElementById('checkoutAddressFields');
+  if (addressFields) addressFields.hidden = isPickup;
+  ['checkoutCep', 'checkoutAddress', 'checkoutNumber'].forEach(id => {
+    const input = document.getElementById(id);
+    if (input) input.required = !isPickup;
+  });
+  renderCheckoutSummary();
+}
+
+function scheduleDeliveryGeocode() {
+  checkoutDeliveryCoordinates = null;
+  checkoutGeocodeRequestId += 1;
+  renderCheckoutSummary();
+  clearTimeout(checkoutGeocodeTimer);
+  checkoutGeocodeTimer = setTimeout(geocodeDeliveryAddress, 900);
+}
+
+async function geocodeDeliveryAddress() {
+  if (getDeliveryMethod() === 'pickup') return;
+  const cep = document.getElementById('checkoutCep')?.value.replace(/\D/g, '') || '';
+  const address = document.getElementById('checkoutAddress')?.value.trim() || '';
+  const number = document.getElementById('checkoutNumber')?.value.trim() || '';
+  let query = '';
+  if (address && number) query = `${address}, ${number}, ${cep}, Brasil`;
+  else if (address && cep.length === 8) query = `${address}, ${cep}, Brasil`;
+  else if (cep.length === 8 && checkoutCepData) {
+    query = [cep, checkoutCepData.bairro, checkoutCepData.localidade,
+      checkoutCepData.uf, 'Brasil'].filter(Boolean).join(', ');
+  } else if (cep.length === 8) query = `${cep}, Brasil`;
+  if (!query) return;
+
+  const requestId = ++checkoutGeocodeRequestId;
+  const status = document.getElementById('deliveryEstimateStatus');
+  if (status) status.textContent = 'Calculando a distância da entrega...';
+  try {
+    const params = new URLSearchParams({
+      format: 'jsonv2', limit: '1', countrycodes: 'br', q: query,
+    });
+    const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
+      headers: { 'Accept-Language': 'pt-BR' },
+    });
+    if (!response.ok) throw new Error(`Geocodificação falhou (HTTP ${response.status}).`);
+    const results = await response.json();
+    if (requestId !== checkoutGeocodeRequestId) return;
+    const latitude = Number(results?.[0]?.lat);
+    const longitude = Number(results?.[0]?.lon);
+    const distanceKm = Number.isFinite(latitude) && Number.isFinite(longitude)
+      ? haversineKm(CONFIG.delivery.storeLatitude, CONFIG.delivery.storeLongitude,
+        latitude, longitude)
+      : null;
+    // Resultado implausível para a região de Manaus: trata como não localizado.
+    if (distanceKm === null || distanceKm > 80) throw new Error('Endereço não localizado.');
+    checkoutDeliveryCoordinates = { latitude, longitude };
+    if (status) status.textContent = `Distância estimada: ${formatDistanceKm(distanceKm)}.`;
+  } catch {
+    if (requestId !== checkoutGeocodeRequestId) return;
+    checkoutDeliveryCoordinates = null;
+    if (status) {
+      status.textContent = 'Não foi possível estimar a distância; a entrega será confirmada no WhatsApp.';
+    }
+  }
+  renderCheckoutSummary();
 }
 
 // Checkout
@@ -569,29 +767,10 @@ function openCheckout() {
   }
   
   toggleCart();
-  
+
   const modal = document.getElementById('checkoutModal');
-  const summary = document.getElementById('checkoutSummary');
-  
-  const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-  const deliveryFee = subtotal >= CONFIG.freeDeliveryThreshold ? 0 : CONFIG.deliveryFee;
-  const total = subtotal + deliveryFee;
-  
-  summary.innerHTML = `
-    <div class="checkout-summary-item">
-      <span>${cart.reduce((sum, item) => sum + item.quantity, 0)} itens</span>
-      <span>${formatPrice(subtotal)}</span>
-    </div>
-    <div class="checkout-summary-item">
-      <span>Entrega</span>
-      <span style="color: ${deliveryFee === 0 ? 'var(--success)' : ''}">${deliveryFee === 0 ? 'GRÁTIS' : formatPrice(deliveryFee)}</span>
-    </div>
-    <div class="checkout-summary-item total">
-      <span>Total</span>
-      <span>${formatPrice(total)}</span>
-    </div>
-  `;
-  
+  handleDeliveryMethodChange();
+
   modal.classList.add('active');
 }
 
@@ -628,7 +807,11 @@ function formatCheckoutCep(input) {
   const digits = input.value.replace(/\D/g, '').slice(0, 8);
   input.value = digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits;
   checkoutCepRequestId += 1;
+  checkoutCepData = null;
+  checkoutDeliveryCoordinates = null;
+  checkoutGeocodeRequestId += 1;
   lastCheckoutCepLookup = '';
+  renderCheckoutSummary();
 
   const status = document.getElementById('checkoutCepStatus');
   if (status) status.textContent = '';
@@ -655,6 +838,7 @@ async function lookupCheckoutCep() {
       if (status) status.textContent = 'CEP não encontrado. Preencha o endereço manualmente.';
       return;
     }
+    checkoutCepData = data;
 
     const address = [
       data.logradouro,
@@ -669,10 +853,12 @@ async function lookupCheckoutCep() {
     } else if (status) {
       status.textContent = 'CEP localizado. Confira se o endereço corresponde ao CEP.';
     }
+    geocodeDeliveryAddress();
   } catch {
     if (requestId !== checkoutCepRequestId) return;
     lastCheckoutCepLookup = '';
     if (status) status.textContent = 'Não foi possível consultar o CEP. Preencha o endereço manualmente.';
+    geocodeDeliveryAddress();
   }
 }
 
@@ -691,7 +877,10 @@ function requestCheckoutLocation() {
         latitude: coords.latitude,
         longitude: coords.longitude,
       };
-      status.textContent = 'Localização autorizada; será enviada pelo WhatsApp e guardada junto do pedido.';
+      checkoutDeliveryCoordinates = { ...checkoutCoordinates };
+      checkoutGeocodeRequestId += 1;
+      status.textContent = 'Localização autorizada; será enviada pelo WhatsApp, guardada junto do pedido e usada para estimar a distância da entrega.';
+      renderCheckoutSummary();
     },
     error => {
       const messages = {
@@ -735,14 +924,19 @@ async function handleCheckout(e) {
         consent,
         customerName: document.getElementById('checkoutName').value,
         customerPhone: document.getElementById('checkoutPhone').value,
-        postalCode: document.getElementById('checkoutCep').value,
-        address: document.getElementById('checkoutAddress').value,
-        addressNumber: document.getElementById('checkoutNumber').value,
-        complement: document.getElementById('checkoutComplement').value,
+        postalCode: getDeliveryMethod() === 'pickup' ? '' : document.getElementById('checkoutCep').value,
+        address: getDeliveryMethod() === 'pickup' ? '' : document.getElementById('checkoutAddress').value,
+        addressNumber: getDeliveryMethod() === 'pickup' ? '' : document.getElementById('checkoutNumber').value,
+        complement: getDeliveryMethod() === 'pickup' ? '' : document.getElementById('checkoutComplement').value,
+        deliveryMethod: getDeliveryMethod(),
+        deliveryLatitude: getDeliveryMethod() === 'pickup'
+          ? null : checkoutDeliveryCoordinates?.latitude ?? null,
+        deliveryLongitude: getDeliveryMethod() === 'pickup'
+          ? null : checkoutDeliveryCoordinates?.longitude ?? null,
         paymentMethod: document.querySelector('input[name="payment"]:checked').value,
         items: cart.map(item => ({ productId: item.product.id, quantity: item.quantity })),
-        latitude: checkoutCoordinates?.latitude ?? null,
-        longitude: checkoutCoordinates?.longitude ?? null,
+        latitude: getDeliveryMethod() === 'pickup' ? null : checkoutCoordinates?.latitude ?? null,
+        longitude: getDeliveryMethod() === 'pickup' ? null : checkoutCoordinates?.longitude ?? null,
       }),
     });
     const data = await response.json().catch(() => null);
@@ -778,16 +972,66 @@ function buildOrderWhatsAppUrl(order) {
     dinheiro: 'Espécie',
     cartao: 'Cartão',
   };
-  const deliveryAddress = [
-    `${order.address}, nº ${order.addressNumber}`,
-    order.complement && `Complemento: ${order.complement}`,
-    `CEP: ${order.postalCode}`,
-  ].filter(Boolean).join(' - ');
-  const mapQuery = `${order.address}, nº ${order.addressNumber}, CEP ${order.postalCode}`;
-  const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
-  const currentLocationUrl = order.latitude !== null && order.longitude !== null
+  const deliveryMethod = order.deliveryMethod || 'scheduled';
+  const isPickup = deliveryMethod === 'pickup';
+  const deliveryLabels = {
+    scheduled: 'Entrega programada',
+    immediate: 'Entrega imediata via Uber',
+    pickup: 'Retirada na loja',
+  };
+  const distanceKm = order.deliveryDistanceKm === null || order.deliveryDistanceKm === undefined
+    ? null : Number(order.deliveryDistanceKm);
+  const subtotal = Number(order.subtotal);
+  const deliveryFee = Number(order.deliveryFee);
+  const feeStatus = order.deliveryFeeStatus
+    || (deliveryFee === 0 ? 'free' : 'fixed');
+  const totalIsPartial = feeStatus === 'to_confirm';
+  const baseFee = scheduledBaseFee(distanceKm);
+  const { freeDeliveryThreshold, discount } = CONFIG.delivery;
+
+  const deliveryLines = [`*Entrega:* ${deliveryLabels[deliveryMethod] || deliveryMethod}`];
+  if (!isPickup) {
+    const deliveryAddress = [
+      `${order.address}, nº ${order.addressNumber}`,
+      order.complement && `Complemento: ${order.complement}`,
+      `CEP: ${order.postalCode}`,
+    ].filter(Boolean).join(' - ');
+    const mapQuery = `${order.address}, nº ${order.addressNumber}, CEP ${order.postalCode}`;
+    deliveryLines.push(`*Endereço de entrega:* ${deliveryAddress}`);
+    deliveryLines.push(`*Mapa do endereço:* https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`);
+    if (Number.isFinite(distanceKm)) {
+      deliveryLines.push(`*Distância estimada:* ${formatDistanceKm(distanceKm)} (em linha reta)`);
+    }
+  }
+  const currentLocationUrl = !isPickup && order.latitude !== null && order.longitude !== null
+    && order.latitude !== undefined && order.longitude !== undefined
     ? `https://www.google.com/maps/search/?api=1&query=${order.latitude},${order.longitude}`
     : null;
+  if (currentLocationUrl) deliveryLines.push(`*Localização atual:* ${currentLocationUrl}`);
+
+  let deliveryFeeLine;
+  if (isPickup) deliveryFeeLine = 'Taxa de entrega: GRÁTIS (retirada na loja)';
+  else if (deliveryMethod === 'immediate') {
+    deliveryFeeLine = 'Taxa de entrega: a confirmar (valor do Uber, confirmado antes do envio)';
+  } else if (feeStatus === 'to_confirm') {
+    deliveryFeeLine = 'Taxa de entrega: a confirmar no WhatsApp';
+  } else if (deliveryFee === 0) deliveryFeeLine = 'Taxa de entrega: GRÁTIS';
+  else deliveryFeeLine = `Taxa de entrega: ${formatPrice(deliveryFee)}`;
+
+  const deliveryNotes = [];
+  if (deliveryMethod === 'immediate') {
+    if (baseFee !== null) {
+      deliveryNotes.push(`Referência: a entrega programada para essa distância seria ${formatPrice(baseFee)} (estimativa; o valor final é o do Uber).`);
+    }
+    if (subtotal >= freeDeliveryThreshold) {
+      deliveryNotes.push(`A loja cobre até ${formatPrice(discount)} do Uber neste pedido; se custar mais, pago só a diferença.`);
+    }
+  } else if (deliveryMethod === 'scheduled' && feeStatus === 'free') {
+    deliveryNotes.push(`Frete grátis na entrega programada até 10 km (pedido a partir de ${formatPrice(freeDeliveryThreshold)}).`);
+  } else if (deliveryMethod === 'scheduled' && baseFee !== null && deliveryFee < baseFee) {
+    deliveryNotes.push(`Desconto de ${formatPrice(baseFee - deliveryFee)} na entrega programada aplicado (pedido a partir de ${formatPrice(freeDeliveryThreshold)}).`);
+  }
+
   const items = Array.isArray(order.items) ? order.items : [];
   const message = [
     '*🛍️ Novo Pedido - Loja da Eliane*',
@@ -795,9 +1039,7 @@ function buildOrderWhatsAppUrl(order) {
     '',
     `*Cliente:* ${order.customerName}`,
     `*Telefone:* ${order.customerPhone}`,
-    `*Endereço de entrega:* ${deliveryAddress}`,
-    `*Mapa do endereço:* ${mapUrl}`,
-    ...(currentLocationUrl ? [`*Localização atual:* ${currentLocationUrl}`] : []),
+    ...deliveryLines,
     '',
     '*📦 Produtos:*',
     ...items.map(item =>
@@ -805,9 +1047,12 @@ function buildOrderWhatsAppUrl(order) {
     ),
     '',
     '*💰 Resumo:*',
-    `Subtotal: ${formatPrice(order.subtotal)}`,
-    `Taxa de entrega: ${Number(order.deliveryFee) === 0 ? 'GRÁTIS' : formatPrice(order.deliveryFee)}`,
-    `*Total: ${formatPrice(order.total)}*`,
+    `Subtotal: ${formatPrice(subtotal)}`,
+    deliveryFeeLine,
+    ...deliveryNotes,
+    totalIsPartial
+      ? `*Total parcial: ${formatPrice(order.total)}* (sem a taxa de entrega, a confirmar)`
+      : `*Total: ${formatPrice(order.total)}*`,
     '',
     `*💳 Forma de pagamento:* ${paymentLabels[order.paymentMethod] || order.paymentMethod}`,
     '',
@@ -1122,7 +1367,25 @@ function renderAdminOrders() {
       : '';
     const whatsappPhone = normalizeWhatsAppPhone(order.customerPhone);
     const whatsappUrl = buildOrderStatusWhatsAppUrl(order);
-    const address = [
+    const deliveryMethod = order.deliveryMethod || 'scheduled';
+    const deliveryLabels = {
+      scheduled: 'Entrega programada',
+      immediate: 'Entrega imediata via Uber',
+      pickup: 'Retirada na loja',
+    };
+    const deliveryDistance = order.deliveryDistanceKm === null
+      || order.deliveryDistanceKm === undefined ? null : Number(order.deliveryDistanceKm);
+    const deliveryFeeLabel = order.deliveryFeeStatus === 'to_confirm'
+      ? 'entrega a confirmar'
+      : Number(order.deliveryFee) === 0 ? 'entrega grátis'
+        : `entrega ${formatPrice(order.deliveryFee)}`;
+    const deliverySummary = [
+      deliveryLabels[deliveryMethod] || deliveryMethod,
+      Number.isFinite(deliveryDistance) ? formatDistanceKm(deliveryDistance) : null,
+      deliveryFeeLabel,
+    ].filter(Boolean).join(' · ');
+    const address = deliveryMethod === 'pickup' ? deliverySummary : [
+      deliverySummary,
       `${order.address}, nº ${order.addressNumber}`,
       order.complement && `Complemento: ${order.complement}`,
       `CEP: ${order.postalCode}`,
@@ -1161,7 +1424,7 @@ function renderAdminOrders() {
         </div>
         <p class="admin-order-address">${escapeHtml(address)}</p>
         <div class="admin-order-links">
-          <a href="${mapUrl}" target="_blank" rel="noopener">Ver endereço no mapa</a>
+          ${deliveryMethod === 'pickup' ? '' : `<a href="${mapUrl}" target="_blank" rel="noopener">Ver endereço no mapa</a>`}
           ${hasCoordinates ? '<span class="admin-order-date">GPS autorizado</span>' : ''}
           ${whatsappUrl ? `<a class="admin-order-whatsapp" href="${escapeHtml(whatsappUrl)}" target="_blank" rel="noopener">Avisar cliente no WhatsApp</a>` : ''}
         </div>
@@ -1170,7 +1433,7 @@ function renderAdminOrders() {
         </ul>
         <div class="admin-order-total">
           <span>${escapeHtml({ pix: 'PIX', dinheiro: 'Espécie', cartao: 'Cartão' }[order.paymentMethod] || order.paymentMethod)}</span>
-          <span>${formatPrice(order.total)}</span>
+          <span>${order.deliveryFeeStatus === 'to_confirm' ? 'Total parcial: ' : ''}${formatPrice(order.total)}</span>
         </div>
       </article>
     `;

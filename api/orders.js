@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { neon } from '@neondatabase/serverless';
 import { hasValidOrigin, requireAdmin } from './_lib/adminAuth.js';
 import { validateCreateOrder } from './_lib/orderValidation.js';
+import { deliveryDistanceKm } from './_lib/delivery.js';
 import { ensureOrdersTable } from './_lib/orderSchema.js';
 import { isOrderReservationExpired, ORDER_RESERVATION_DURATION_MS } from './_lib/orderStock.js';
 
@@ -81,6 +82,9 @@ async function findOrderByRequestId(requestId) {
       orders.items,
       orders.subtotal,
       orders.delivery_fee AS "deliveryFee",
+      orders.delivery_method AS "deliveryMethod",
+      orders.delivery_distance_km AS "deliveryDistanceKm",
+      orders.delivery_fee_status AS "deliveryFeeStatus",
       orders.total,
       orders.latitude,
       orders.longitude,
@@ -113,6 +117,7 @@ async function createOrder(data) {
     return { order: existingOrder, created: false };
   }
 
+  const deliveryDistance = deliveryDistanceKm(data.deliveryLatitude, data.deliveryLongitude);
   const now = Date.now();
   const id = randomUUID();
   const orderNumber = `LE-${new Date(now).getFullYear()}-${randomBytes(4).toString('hex').toUpperCase()}`;
@@ -177,7 +182,8 @@ async function createOrder(data) {
         INSERT INTO orders (
           id, request_id, order_number, customer_name, customer_phone, postal_code,
           delivery_address, address_number, complement, payment_method, items,
-          subtotal, delivery_fee, total, latitude, longitude, status, consent_at,
+          subtotal, delivery_fee, delivery_method, delivery_distance_km,
+          delivery_fee_status, total, latitude, longitude, status, consent_at,
           consent_version, created_at, updated_at
         )
         SELECT
@@ -186,15 +192,49 @@ async function createOrder(data) {
           ${data.addressNumber}, ${data.complement}, ${data.paymentMethod},
           order_items.items,
           order_items.subtotal_cents::NUMERIC / 100,
-          CASE WHEN order_items.subtotal_cents >= 20000 THEN 0 ELSE 1500 END::NUMERIC / 100,
-          (
-            order_items.subtotal_cents
-            + CASE WHEN order_items.subtotal_cents >= 20000 THEN 0 ELSE 1500 END
-          )::NUMERIC / 100,
+          delivery_calc.fee_cents::NUMERIC / 100,
+          ${data.deliveryMethod},
+          ${deliveryDistance},
+          delivery_calc.fee_status,
+          (order_items.subtotal_cents + delivery_calc.fee_cents)::NUMERIC / 100,
           ${data.latitude}, ${data.longitude}, 'received', ${now}, 'orders-v1',
           ${now}, ${now}
         FROM order_items
         CROSS JOIN availability_check
+        CROSS JOIN LATERAL (
+          SELECT
+            CASE
+              WHEN ${data.deliveryMethod} = 'pickup' THEN 0
+              WHEN ${data.deliveryMethod} = 'immediate' THEN 0
+              WHEN ${deliveryDistance}::double precision IS NULL
+                OR ${deliveryDistance}::double precision > 20 THEN 0
+              WHEN order_items.subtotal_cents >= 20000
+                AND ${deliveryDistance}::double precision <= 10 THEN 0
+              WHEN order_items.subtotal_cents >= 20000 THEN
+                (CASE
+                  WHEN ${deliveryDistance}::double precision <= 5 THEN 1000
+                  WHEN ${deliveryDistance}::double precision <= 10 THEN 1500
+                  WHEN ${deliveryDistance}::double precision <= 15 THEN 2000
+                  ELSE 2500
+                END) - 1500
+              ELSE
+                CASE
+                  WHEN ${deliveryDistance}::double precision <= 5 THEN 1000
+                  WHEN ${deliveryDistance}::double precision <= 10 THEN 1500
+                  WHEN ${deliveryDistance}::double precision <= 15 THEN 2000
+                  ELSE 2500
+                END
+            END AS fee_cents,
+            CASE
+              WHEN ${data.deliveryMethod} = 'pickup' THEN 'pickup'
+              WHEN ${data.deliveryMethod} = 'immediate' THEN 'to_confirm'
+              WHEN ${deliveryDistance}::double precision IS NULL
+                OR ${deliveryDistance}::double precision > 20 THEN 'to_confirm'
+              WHEN order_items.subtotal_cents >= 20000
+                AND ${deliveryDistance}::double precision <= 10 THEN 'free'
+              ELSE 'fixed'
+            END AS fee_status
+        ) AS delivery_calc
         WHERE availability_check.can_reserve AND order_items.items IS NOT NULL
         RETURNING *
       )
@@ -211,6 +251,9 @@ async function createOrder(data) {
         orders.items,
         orders.subtotal,
         orders.delivery_fee AS "deliveryFee",
+        orders.delivery_method AS "deliveryMethod",
+        orders.delivery_distance_km AS "deliveryDistanceKm",
+        orders.delivery_fee_status AS "deliveryFeeStatus",
         orders.total,
         orders.latitude,
         orders.longitude,
@@ -257,6 +300,9 @@ async function listOrders(cursor) {
       orders.items,
       orders.subtotal,
       orders.delivery_fee AS "deliveryFee",
+      orders.delivery_method AS "deliveryMethod",
+      orders.delivery_distance_km AS "deliveryDistanceKm",
+      orders.delivery_fee_status AS "deliveryFeeStatus",
       orders.total,
       orders.latitude,
       orders.longitude,
@@ -583,6 +629,9 @@ export default async function handler(req, res) {
           COALESCE(updated_order.items, plan.items) AS items,
           COALESCE(updated_order.subtotal, plan.subtotal) AS subtotal,
           COALESCE(updated_order.delivery_fee, plan.delivery_fee) AS "deliveryFee",
+          COALESCE(updated_order.delivery_method, plan.delivery_method) AS "deliveryMethod",
+          COALESCE(updated_order.delivery_distance_km, plan.delivery_distance_km) AS "deliveryDistanceKm",
+          COALESCE(updated_order.delivery_fee_status, plan.delivery_fee_status) AS "deliveryFeeStatus",
           COALESCE(updated_order.total, plan.total) AS total,
           COALESCE(updated_order.latitude, plan.latitude) AS latitude,
           COALESCE(updated_order.longitude, plan.longitude) AS longitude,

@@ -258,7 +258,20 @@ const categories = {
 
 // Configurações
 const CONFIG = {
-  deliveryFee: 15,
-  freeDeliveryThreshold: 200,
+  // Entrega híbrida. Mantenha em sincronia com api/_lib/delivery.js.
+  delivery: {
+    storeLatitude: -3.018525,
+    storeLongitude: -59.963452,
+    freeDeliveryThreshold: 200,
+    discount: 15,
+    freeScheduledMaxDistanceKm: 10,
+    // Faixas da entrega programada: [distância máxima em km, taxa em R$].
+    scheduledBands: [
+      [5, 10],
+      [10, 15],
+      [15, 20],
+      [20, 25],
+    ],
+  },
   whatsappNumber: '5592984663068',
 };

@@ -325,7 +325,7 @@
       <div class="cart-totals">
         <div><span>Subtotal:</span> <span id="cartSubtotal">R$ 0,00</span></div>
         <div><span>Entrega:</span> <span id="cartDelivery">R$ 0,00</span></div>
-        <div class="total"><span>Total:</span> <span id="cartTotal">R$ 0,00</span></div>
+        <div class="total"><span id="cartTotalLabel">Total:</span> <span id="cartTotal">R$ 0,00</span></div>
       </div>
       <button class="btn-primary btn-whatsapp" id="cartCheckoutButton" onclick="openCheckout()" disabled>
         💬 Finalizar pelo WhatsApp
@@ -362,6 +362,25 @@
             pattern="\([0-9]{2}\) [0-9]{4,5}-[0-9]{4}" placeholder="(92) 98466-3068"
             oninput="formatCheckoutPhone(this)" required>
         </div>
+        <div class="payment-methods delivery-methods">
+          <label>Como você quer receber?</label>
+          <div class="payment-options">
+            <label class="payment-option delivery-option">
+              <input type="radio" name="delivery" value="scheduled" checked onchange="handleDeliveryMethodChange()">
+              <span>🗓️ Entrega programada<small>Taxa fixa conforme a distância, a partir de R$ 10,00. Combinamos o melhor horário pelo WhatsApp.</small></span>
+            </label>
+            <label class="payment-option delivery-option">
+              <input type="radio" name="delivery" value="immediate" onchange="handleDeliveryMethodChange()">
+              <span>🛵 Entrega imediata via Uber<small>Enviamos por Uber Moto pelo valor do aplicativo, confirmado no WhatsApp antes do envio. Você só paga depois de aprovar o total.</small></span>
+            </label>
+            <label class="payment-option delivery-option">
+              <input type="radio" name="delivery" value="pickup" onchange="handleDeliveryMethodChange()">
+              <span>🏪 Retirada na loja<small>Grátis, sem taxa de entrega. Combinamos o horário pelo WhatsApp.</small></span>
+            </label>
+          </div>
+          <small class="checkout-field-status" id="deliveryEstimateStatus" aria-live="polite"></small>
+        </div>
+        <div id="checkoutAddressFields">
         <div class="form-group">
           <label for="checkoutCep">CEP *</label>
           <input type="text" id="checkoutCep" inputmode="numeric" autocomplete="postal-code" maxlength="9"
@@ -373,11 +392,12 @@
           <div class="form-group">
             <label for="checkoutAddress">Rua, bairro e cidade *</label>
             <input type="text" id="checkoutAddress" autocomplete="street-address"
-              placeholder="Preenchidos pelo CEP" required>
+              placeholder="Preenchidos pelo CEP" oninput="scheduleDeliveryGeocode()" required>
           </div>
           <div class="form-group">
             <label for="checkoutNumber">Número *</label>
-            <input type="text" id="checkoutNumber" autocomplete="address-line2" placeholder="Nº" required>
+            <input type="text" id="checkoutNumber" autocomplete="address-line2" placeholder="Nº"
+              oninput="scheduleDeliveryGeocode()" required>
           </div>
         </div>
         <div class="form-group">
@@ -391,6 +411,7 @@
           <p id="checkoutLocationStatus" aria-live="polite">
             Opcional: sua localização só será compartilhada após sua autorização.
           </p>
+        </div>
         </div>
         
         <div class="payment-methods">

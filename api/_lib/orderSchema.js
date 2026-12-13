@@ -14,6 +14,9 @@ export async function ensureOrdersTable(sql) {
       items JSONB NOT NULL,
       subtotal NUMERIC NOT NULL,
       delivery_fee NUMERIC NOT NULL,
+      delivery_method TEXT NOT NULL DEFAULT 'scheduled',
+      delivery_distance_km DOUBLE PRECISION,
+      delivery_fee_status TEXT NOT NULL DEFAULT 'fixed',
       total NUMERIC NOT NULL,
       latitude DOUBLE PRECISION,
       longitude DOUBLE PRECISION,
@@ -34,6 +37,9 @@ export async function ensureOrdersTable(sql) {
       updated_at BIGINT NOT NULL
     )
   `;
+  await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT NOT NULL DEFAULT 'scheduled'`;
+  await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_distance_km DOUBLE PRECISION`;
+  await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee_status TEXT NOT NULL DEFAULT 'fixed'`;
   await sql`CREATE INDEX IF NOT EXISTS orders_created_at_idx ON orders (created_at DESC)`;
   await sql`CREATE INDEX IF NOT EXISTS orders_created_at_id_idx ON orders (created_at DESC, id DESC)`;
   await sql`CREATE INDEX IF NOT EXISTS order_stock_reservations_active_idx ON order_stock_reservations (expires_at) WHERE status = 'active'`;

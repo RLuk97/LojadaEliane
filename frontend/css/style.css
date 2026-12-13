@@ -1661,6 +1661,22 @@ h1, h2, h3, h4, h5, h6 {
   background: rgba(242, 160, 160, 0.05);
 }
 
+.delivery-option span small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-light);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.checkout-summary-note {
+  margin-top: 8px;
+  color: var(--text-light);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .checkout-summary {
   background: white;
   padding: 20px;
