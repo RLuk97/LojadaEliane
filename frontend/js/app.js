@@ -64,12 +64,12 @@ function saveProducts() {
 }
 
 function getFilteredProducts() {
-  const search = document.getElementById('searchInput')?.value.toLowerCase() || '';
+  const search = normalizeSearchText(document.getElementById('searchInput')?.value);
   return products.filter(p => {
     const matchesCategory = currentCategory === 'all' || p.category === currentCategory;
     const matchesBrand = currentBrand === 'all' || p.brand?.toLowerCase() === currentBrand.toLowerCase();
-    const matchesSearch = p.name.toLowerCase().includes(search) || 
-                         p.description.toLowerCase().includes(search);
+    const matchesSearch = normalizeSearchText(p.name).includes(search)
+      || normalizeSearchText(p.description).includes(search);
     return matchesCategory && matchesBrand && matchesSearch;
   });
 }
@@ -97,7 +97,9 @@ function sortCatalogProducts(items) {
 function renderProducts() {
   const grid = document.getElementById('productsGrid');
   if (!grid) return;
-  
+
+  updateCategoryControls();
+  updateHomepageBrandHighlight();
   const filtered = sortCatalogProducts(getFilteredProducts());
   
   if (filtered.length === 0) {
@@ -105,6 +107,8 @@ function renderProducts() {
       <div class="cart-empty" style="grid-column: 1/-1;">
         <div class="cart-empty-icon">📦</div>
         <h4>Nenhum produto encontrado</h4>
+        <p>Experimente outra busca ou limpe os filtros para ver os produtos disponíveis.</p>
+        <button type="button" class="btn-secondary" onclick="clearCatalogFilters()">Limpar filtros</button>
       </div>
     `;
     return;
@@ -152,6 +156,68 @@ function renderProductCards(items) {
   `).join('');
 }
 
+function normalizeSearchText(value) {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('pt-BR');
+}
+
+function updateCategoryControls() {
+  const hasMakeupProducts = products.some(product => product.category === 'maquiagem');
+  const makeupOption = document.getElementById('makeupCategoryOption');
+  if (makeupOption) makeupOption.hidden = !hasMakeupProducts;
+
+  document.querySelectorAll('[data-footer-category="maquiagem"]').forEach(link => {
+    link.hidden = !hasMakeupProducts;
+  });
+
+  if (!hasMakeupProducts && currentCategory === 'maquiagem') {
+    currentCategory = 'all';
+  }
+
+  const categoryFilter = document.getElementById('categoryFilter');
+  if (categoryFilter) categoryFilter.value = currentCategory;
+  updateActiveCategoryFilter();
+}
+
+function updateActiveCategoryFilter() {
+  const activeFilter = document.getElementById('activeCategoryFilter');
+  const label = document.getElementById('activeCategoryFilterLabel');
+  if (!activeFilter || !label) return;
+
+  activeFilter.hidden = currentCategory === 'all';
+  label.textContent = currentCategory === 'all'
+    ? ''
+    : `Categoria ativa: ${categories[currentCategory] || currentCategory}`;
+}
+
+function updateHomepageBrandHighlight() {
+  const boticarioCount = products.filter(product =>
+    normalizeSearchText(product.brand) === normalizeSearchText('O Boticário')
+  ).length;
+  const reducedHighlight = boticarioCount <= 1;
+  const heroDescription = document.getElementById('heroBrandDescription');
+  const aboutImage = document.getElementById('aboutConsultantImage');
+  const aboutDescription = document.getElementById('aboutConsultantDescription');
+
+  if (heroDescription) {
+    heroDescription.textContent = reducedHighlight
+      ? 'Descubra sua essência com produtos Natura e Avon'
+      : 'Descubra a sua essência com produtos Natura, Avon e O Boticário';
+  }
+  if (aboutImage) {
+    aboutImage.alt = reducedHighlight
+      ? 'Eliane Santos, consultora Natura e Avon'
+      : 'Eliane Santos, consultora Natura, Avon e O Boticário';
+  }
+  if (aboutDescription) {
+    aboutDescription.textContent = reducedHighlight
+      ? 'Consultora Natura e Avon'
+      : 'Consultora Natura, Avon e O Boticário';
+  }
+}
+
 function getStockBadge(product) {
   if (!product.isAvailable || product.stock === 0) {
     return `<div class="product-stock out"><span>Esgotado</span></div>`;
@@ -163,8 +229,31 @@ function getStockBadge(product) {
 }
 
 function setCategory(category) {
-  currentCategory = category;
+  const hasMakeupProducts = products.some(product => product.category === 'maquiagem');
+  currentCategory = category === 'maquiagem' && !hasMakeupProducts ? 'all' : category;
+  const categoryFilter = document.getElementById('categoryFilter');
+  if (categoryFilter) categoryFilter.value = currentCategory;
+  updateActiveCategoryFilter();
   renderProducts();
+}
+
+function navigateToCategory(category) {
+  const searchInput = document.getElementById('searchInput');
+  const brandFilter = document.getElementById('brandFilter');
+  if (searchInput) searchInput.value = '';
+  currentBrand = 'all';
+  if (brandFilter) brandFilter.value = 'all';
+  setCategory(category);
+  document.getElementById('products')?.scrollIntoView({ behavior: 'smooth' });
+}
+
+function clearCatalogFilters() {
+  const searchInput = document.getElementById('searchInput');
+  const brandFilter = document.getElementById('brandFilter');
+  if (searchInput) searchInput.value = '';
+  currentBrand = 'all';
+  if (brandFilter) brandFilter.value = 'all';
+  setCategory('all');
 }
 
 function setBrand(brand) {
@@ -180,6 +269,11 @@ function filterProducts() {
 function openProductModal(productId) {
   const product = products.find(p => p.id === productId);
   if (!product) return;
+
+  const cartItem = cart.find(item => item.product.id === productId);
+  const alreadyInCart = cartItem?.quantity || 0;
+  modalMaxQuantity = Math.max(0, Number(product.stock) - alreadyInCart);
+  modalQuantity = modalMaxQuantity > 0 ? 1 : 0;
   
   const modal = document.getElementById('productModal');
   const body = document.getElementById('modalBody');
@@ -200,13 +294,18 @@ function openProductModal(productId) {
         <div class="quantity-selector">
           <label>Quantidade:</label>
           <div class="quantity-control">
-            <button onclick="updateModalQuantity(-1)">-</button>
-            <span id="modalQuantity">1</span>
-            <button onclick="updateModalQuantity(1)">+</button>
+            <button id="modalQuantityMinus" onclick="updateModalQuantity(-1)" ${modalQuantity <= 1 ? 'disabled' : ''}>-</button>
+            <span id="modalQuantity">${modalQuantity}</span>
+            <button id="modalQuantityPlus" onclick="updateModalQuantity(1)" ${modalQuantity >= modalMaxQuantity ? 'disabled' : ''}>+</button>
           </div>
         </div>
+        <p class="quantity-limit" id="modalQuantityLimit" aria-live="polite">
+          ${modalMaxQuantity > 0
+    ? `${alreadyInCart ? `Você já tem ${alreadyInCart} no carrinho. ` : ''}Estoque disponível para adicionar: ${modalMaxQuantity} ${modalMaxQuantity === 1 ? 'unidade' : 'unidades'}.`
+    : 'O limite de estoque deste produto já está no carrinho.'}
+        </p>
         <button class="btn-primary" onclick="addModalToCart('${product.id}')" 
-          ${!product.isAvailable || product.stock === 0 ? 'disabled' : ''}>
+          ${!product.isAvailable || modalMaxQuantity === 0 ? 'disabled' : ''}>
           🛍 Adicionar ao Carrinho
         </button>
       </div>
@@ -236,14 +335,29 @@ function closeProductModal() {
 }
 
 let modalQuantity = 1;
+let modalMaxQuantity = 0;
 
 function updateModalQuantity(delta) {
-  modalQuantity = Math.max(1, modalQuantity + delta);
+  const nextQuantity = modalQuantity + delta;
+  if (nextQuantity < 1 || nextQuantity > modalMaxQuantity) {
+    const limit = document.getElementById('modalQuantityLimit');
+    if (limit) {
+      limit.textContent = `Limite de estoque atingido: você pode adicionar até ${modalMaxQuantity} ${modalMaxQuantity === 1 ? 'unidade' : 'unidades'}.`;
+    }
+    return;
+  }
+  modalQuantity = nextQuantity;
   document.getElementById('modalQuantity').textContent = modalQuantity;
+  document.getElementById('modalQuantityMinus').disabled = modalQuantity <= 1;
+  document.getElementById('modalQuantityPlus').disabled = modalQuantity >= modalMaxQuantity;
 }
 
 function addModalToCart(productId) {
-  addToCart(productId, modalQuantity);
+  if (modalQuantity < 1 || modalQuantity > modalMaxQuantity) {
+    showNotification('A quantidade solicitada ultrapassa o estoque disponível.', 'warning');
+    return;
+  }
+  if (!addToCart(productId, modalQuantity)) return;
   closeProductModal();
   modalQuantity = 1;
 }
@@ -284,18 +398,29 @@ function saveCart() {
 
 function addToCart(productId, quantity = 1) {
   const product = products.find(p => p.id === productId);
-  if (!product || !product.isAvailable || product.stock === 0) return;
+  if (!product || !product.isAvailable || Number(product.stock) <= 0) return false;
   
   const existing = cart.find(item => item.product.id === productId);
-  
-  if (existing) {
-    existing.quantity = Math.min(existing.quantity + quantity, product.stock);
-  } else {
-    cart.push({ product, quantity: Math.min(quantity, product.stock) });
+
+  const requestedQuantity = Number.isSafeInteger(Number(quantity)) && Number(quantity) > 0
+    ? Number(quantity)
+    : 1;
+  const availableToAdd = Math.max(0, Number(product.stock) - (existing?.quantity || 0));
+  if (availableToAdd === 0) {
+    showNotification('O limite de estoque deste produto já está no carrinho.', 'warning');
+    return false;
   }
+
+  const quantityToAdd = Math.min(requestedQuantity, availableToAdd);
+  if (existing) existing.quantity += quantityToAdd;
+  else cart.push({ product, quantity: quantityToAdd });
   
   saveCart();
-  showNotification('Produto adicionado ao carrinho!');
+  showNotification(quantityToAdd < requestedQuantity
+    ? `Estoque limitado: adicionamos ${quantityToAdd} ${quantityToAdd === 1 ? 'unidade' : 'unidades'} disponíveis.`
+    : 'Produto adicionado ao carrinho!',
+  quantityToAdd < requestedQuantity ? 'warning' : 'success');
+  return true;
 }
 
 function removeFromCart(productId) {
@@ -328,6 +453,9 @@ function updateCartQuantity(productId, delta) {
 function updateCartUI() {
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   document.getElementById('cartCount').textContent = count;
+  const checkoutButton = document.getElementById('cartCheckoutButton');
+  if (checkoutButton) checkoutButton.disabled = cart.length === 0;
+  updateCartTotals();
 }
 
 function toggleCart() {
@@ -382,15 +510,22 @@ function renderCartItems() {
 }
 
 function updateCartTotals() {
+  const isEmpty = cart.length === 0;
   const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-  const deliveryFee = subtotal >= CONFIG.freeDeliveryThreshold ? 0 : CONFIG.deliveryFee;
+  const deliveryFee = isEmpty || subtotal >= CONFIG.freeDeliveryThreshold ? 0 : CONFIG.deliveryFee;
   const total = subtotal + deliveryFee;
   
   document.getElementById('cartSubtotal').textContent = formatPrice(subtotal);
-  document.getElementById('cartDelivery').textContent = deliveryFee === 0 ? 'GRÁTIS' : formatPrice(deliveryFee);
+  document.getElementById('cartDelivery').textContent = formatPrice(deliveryFee);
   document.getElementById('cartTotal').textContent = formatPrice(total);
   
   const deliveryInfo = document.getElementById('deliveryInfo');
+  deliveryInfo.hidden = isEmpty;
+  if (isEmpty) {
+    deliveryInfo.textContent = '';
+    deliveryInfo.classList.remove('free');
+    return;
+  }
   if (deliveryFee === 0) {
     deliveryInfo.innerHTML = '🎉 <strong>Parabéns!</strong> Você ganhou frete GRÁTIS!';
     deliveryInfo.classList.add('free');

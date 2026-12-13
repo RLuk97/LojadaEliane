@@ -78,7 +78,7 @@
         <div class="slide-overlay"></div>
         <div class="slide-content">
           <h2>Beleza que inspira confiança</h2>
-          <p>Descubra a sua essência com produtos Natura, Avon e O Boticário</p>
+          <p id="heroBrandDescription">Descubra a sua essência com produtos Natura, Avon e O Boticário</p>
           <a href="#products" class="btn-primary">Explore Agora</a>
         </div>
       </div>
@@ -87,7 +87,7 @@
         <div class="slide-content">
           <h2>Fragrâncias que encantam</h2>
           <p>Perfumes e colônias para todos os momentos</p>
-          <a href="#products" class="btn-primary">Ver Perfumes</a>
+          <a href="#products" class="btn-primary" onclick="navigateToCategory('perfumes')">Ver Perfumes</a>
         </div>
       </div>
       <div class="slide" style="background-image: url('images/hero-3.jpg')">
@@ -95,7 +95,7 @@
         <div class="slide-content">
           <h2>Cuidado com a sua pele</h2>
           <p>Skincare de qualidade para um brilho natural</p>
-          <a href="#products" class="btn-primary">Ver Skincare</a>
+          <a href="#products" class="btn-primary" onclick="navigateToCategory('skincare')">Ver Skincare</a>
         </div>
       </div>
       <div class="slide" style="background-image: url('images/hero-4.jpg')">
@@ -103,7 +103,7 @@
         <div class="slide-content">
           <h2>Beleza dos cabelos</h2>
           <p>Linha completa para cuidar dos seus fios</p>
-          <a href="#products" class="btn-primary">Ver Cabelo</a>
+          <a href="#products" class="btn-primary" onclick="navigateToCategory('cabelo')">Ver Cabelo</a>
         </div>
       </div>
     </div>
@@ -119,7 +119,7 @@
       </div>
       <div class="products-grid" id="newArrivalsGrid"></div>
       <div class="new-arrivals-action">
-        <a href="#products" class="btn-secondary">Ver todo o catálogo</a>
+        <a href="#products" class="btn-secondary" onclick="navigateToCategory('all')">Ver todo o catálogo</a>
       </div>
     </div>
   </section>
@@ -129,12 +129,12 @@
     <div class="container">
       <div class="about-grid">
         <div class="about-image">
-          <img src="images/eliane-santos.jpg" alt="Eliane Santos, consultora Natura, Avon e O Boticário">
+          <img id="aboutConsultantImage" src="images/eliane-santos.jpg" alt="Eliane Santos, consultora Natura, Avon e O Boticário">
           <div class="about-badge">
             <span>⭐</span>
             <div>
               <strong>Eliane Santos</strong>
-              <small>Consultora Natura, Avon e O Boticário</small>
+              <small id="aboutConsultantDescription">Consultora Natura, Avon e O Boticário</small>
             </div>
           </div>
         </div>
@@ -198,7 +198,7 @@
             <option value="kits">KITs</option>
             <option value="cabelo">Cabelo</option>
             <option value="corpo">Corpo</option>
-            <option value="maquiagem">Maquiagem</option>
+            <option value="maquiagem" id="makeupCategoryOption">Maquiagem</option>
             <option value="skincare">Skincare</option>
           </select>
           <select id="brandFilter" class="brand-filter-select" aria-label="Filtrar por marca" onchange="setBrand(this.value)">
@@ -214,7 +214,10 @@
           </select>
         </div>
       </div>
-      
+      <div class="active-category-filter" id="activeCategoryFilter" hidden>
+        <span id="activeCategoryFilterLabel"></span>
+        <button type="button" class="btn-text" onclick="clearCatalogFilters()">Limpar filtro</button>
+      </div>
       <div class="products-grid" id="productsGrid"></div>
     </div>
   </section>
@@ -289,10 +292,10 @@
         
         <div class="footer-links">
           <h4>Categorias</h4>
-          <a href="#products">Perfumes</a>
-          <a href="#products">Cabelo</a>
-          <a href="#products">Corpo</a>
-          <a href="#products">Maquiagem</a>
+          <a href="#products" data-footer-category="perfumes" onclick="navigateToCategory('perfumes')">Perfumes</a>
+          <a href="#products" data-footer-category="cabelo" onclick="navigateToCategory('cabelo')">Cabelo</a>
+          <a href="#products" data-footer-category="corpo" onclick="navigateToCategory('corpo')">Corpo</a>
+          <a href="#products" data-footer-category="maquiagem" onclick="navigateToCategory('maquiagem')">Maquiagem</a>
         </div>
         
         <div class="footer-links">
@@ -321,10 +324,10 @@
       <div class="delivery-info" id="deliveryInfo"></div>
       <div class="cart-totals">
         <div><span>Subtotal:</span> <span id="cartSubtotal">R$ 0,00</span></div>
-        <div><span>Entrega:</span> <span id="cartDelivery">R$ 15,00</span></div>
+        <div><span>Entrega:</span> <span id="cartDelivery">R$ 0,00</span></div>
         <div class="total"><span>Total:</span> <span id="cartTotal">R$ 0,00</span></div>
       </div>
-      <button class="btn-primary btn-whatsapp" onclick="openCheckout()">
+      <button class="btn-primary btn-whatsapp" id="cartCheckoutButton" onclick="openCheckout()" disabled>
         💬 Finalizar pelo WhatsApp
       </button>
       <button class="btn-secondary" onclick="toggleCart()">Continuar comprando</button>
