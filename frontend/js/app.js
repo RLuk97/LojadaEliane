@@ -4,6 +4,11 @@ let cart = [];
 let currentCategory = 'all';
 let currentBrand = 'all';
 let currentSlide = 0;
+let sliderInterval = null;
+let sliderResumeTimeout = null;
+let sliderIsHovered = false;
+let sliderHasFocus = false;
+let sliderPointerDown = false;
 let editingProductId = null;
 let checkoutCoordinates = null;
 let checkoutRequestId = null;
@@ -1431,41 +1436,100 @@ async function deleteProduct(productId) {
 
 // Slider
 function initSlider() {
+  const hero = document.getElementById('home');
+  const slider = document.getElementById('heroSlider');
   const dots = document.getElementById('sliderDots');
-  if (!dots) return;
+  if (!hero || !slider || !dots) return;
   
-  const slides = document.querySelectorAll('.slide');
-  dots.innerHTML = Array.from(slides).map((_, i) => 
-    `<button class="${i === 0 ? 'active' : ''}" onclick="goToSlide(${i})"></button>`
+  const slides = Array.from(slider.querySelectorAll('.slide'));
+  dots.innerHTML = slides.map((slide, i) =>
+    `<button type="button" class="${i === currentSlide ? 'active' : ''}" aria-label="Mostrar banner: ${escapeHtml(slide.querySelector('h2')?.textContent || `Slide ${i + 1}`)}" aria-pressed="${i === currentSlide}" onclick="goToSlide(${i})"></button>`
   ).join('');
   
-  setInterval(() => changeSlide(1), 5000);
+  setActiveSlide(currentSlide);
+
+  hero.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'touch') return;
+    sliderIsHovered = true;
+    pauseSliderRotation();
+  });
+  hero.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'touch') return;
+    sliderIsHovered = false;
+    resumeSliderRotation();
+  });
+  hero.addEventListener('focusin', () => {
+    sliderHasFocus = true;
+    pauseSliderRotation();
+  });
+  hero.addEventListener('focusout', event => {
+    if (hero.contains(event.relatedTarget)) return;
+    sliderHasFocus = false;
+    resumeSliderRotation(2000);
+  });
+  hero.addEventListener('pointerdown', () => {
+    sliderPointerDown = true;
+    pauseSliderRotation();
+  });
+  window.addEventListener('pointerup', () => {
+    if (!sliderPointerDown) return;
+    sliderPointerDown = false;
+    resumeSliderRotation(2000);
+  });
+  window.addEventListener('pointercancel', () => {
+    if (!sliderPointerDown) return;
+    sliderPointerDown = false;
+    resumeSliderRotation(2000);
+  });
+
+  resumeSliderRotation();
 }
 
 function changeSlide(direction) {
-  const slides = document.querySelectorAll('.slide');
-  const dots = document.querySelectorAll('.slider-dots button');
-  
-  slides[currentSlide].classList.remove('active');
-  dots[currentSlide]?.classList.remove('active');
-  
-  currentSlide = (currentSlide + direction + slides.length) % slides.length;
-  
-  slides[currentSlide].classList.add('active');
-  dots[currentSlide]?.classList.add('active');
+  setActiveSlide(currentSlide + direction);
 }
 
 function goToSlide(index) {
-  const slides = document.querySelectorAll('.slide');
-  const dots = document.querySelectorAll('.slider-dots button');
-  
-  slides[currentSlide].classList.remove('active');
-  dots[currentSlide]?.classList.remove('active');
-  
-  currentSlide = index;
-  
-  slides[currentSlide].classList.add('active');
-  dots[currentSlide]?.classList.add('active');
+  setActiveSlide(index);
+}
+
+function setActiveSlide(index) {
+  const slides = Array.from(document.querySelectorAll('#heroSlider .slide'));
+  if (slides.length === 0) return;
+
+  currentSlide = ((index % slides.length) + slides.length) % slides.length;
+  slides.forEach((slide, slideIndex) => {
+    const isActive = slideIndex === currentSlide;
+    slide.classList.toggle('active', isActive);
+    slide.setAttribute('aria-hidden', String(!isActive));
+    slide.inert = !isActive;
+  });
+
+  document.querySelectorAll('#sliderDots button').forEach((dot, dotIndex) => {
+    const isActive = dotIndex === currentSlide;
+    dot.classList.toggle('active', isActive);
+    dot.setAttribute('aria-pressed', String(isActive));
+  });
+}
+
+function pauseSliderRotation() {
+  clearInterval(sliderInterval);
+  clearTimeout(sliderResumeTimeout);
+  sliderInterval = null;
+  sliderResumeTimeout = null;
+}
+
+function resumeSliderRotation(delay = 0) {
+  clearTimeout(sliderResumeTimeout);
+  sliderResumeTimeout = null;
+  if (sliderIsHovered || sliderHasFocus || sliderPointerDown) return;
+
+  sliderResumeTimeout = setTimeout(() => {
+    sliderResumeTimeout = null;
+    if (sliderIsHovered || sliderHasFocus || sliderPointerDown) return;
+    clearInterval(sliderInterval);
+    sliderInterval = setInterval(() => changeSlide(1), 5000);
+  }, delay);
 }
 
 // Header scroll
