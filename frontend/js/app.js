@@ -677,6 +677,11 @@ function handleDeliveryMethodChange() {
   const isPickup = getDeliveryMethod() === 'pickup';
   const addressFields = document.getElementById('checkoutAddressFields');
   if (addressFields) addressFields.hidden = isPickup;
+  const estimateStatus = document.getElementById('deliveryEstimateStatus');
+  if (estimateStatus) {
+    estimateStatus.hidden = isPickup;
+    if (isPickup) estimateStatus.textContent = '';
+  }
   ['checkoutCep', 'checkoutAddress', 'checkoutNumber'].forEach(id => {
     const input = document.getElementById(id);
     if (input) input.required = !isPickup;
