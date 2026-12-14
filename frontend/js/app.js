@@ -38,7 +38,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   initSlider();
   initHeader();
   initScrollNavigation();
+  initAdminAccess();
 });
+
+function initAdminAccess() {
+  const openFromHash = () => {
+    if (window.location.hash === '#admin') openAdmin();
+  };
+  window.addEventListener('hashchange', openFromHash);
+  openFromHash();
+}
 
 // Produtos
 async function initProducts() {
