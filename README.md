@@ -11,7 +11,7 @@ Catálogo responsivo de produtos de beleza Natura, Avon e O Boticário. O client
 - Carrinho salvo no navegador.
 - Área administrativa para cadastrar, editar e remover produtos.
 - Imagens de produtos armazenadas em uma loja pública do Vercel Blob.
-- Checkout via WhatsApp com produtos, quantidades, valores, endereço e forma de pagamento.
+- Checkout via WhatsApp com produtos, quantidades, valores, endereço e forma de pagamento (Pix, dinheiro ou cartão; parcelado em 2x ou mais tem acréscimo da maquininha, confirmado no WhatsApp).
 - Entrega híbrida: programada feita pela própria loja em carro particular, com taxa fixa por faixa de distância em linha reta a partir da loja (até 5 km: R$ 10; 5–10 km: R$ 15; 10–15 km: R$ 20; 15–20 km: R$ 25; acima de 20 km ou sem distância calculável: valor a confirmar no WhatsApp), imediata via Uber pelo valor do aplicativo confirmado no WhatsApp antes do envio, ou retirada gratuita sem endereço. Em pedidos a partir de R$ 200, a programada é gratuita até 10 km e tem desconto de R$ 15 acima disso; na imediata, a loja cobre até R$ 15 do Uber e o cliente paga apenas a diferença.
 - Consulta de CEP pelo ViaCEP para sugerir o endereço e estimativa de distância com geocodificação pelo Nominatim/OpenStreetMap, com alternativa de valor a confirmar quando a distância não puder ser calculada.
 - Link do endereço no Google Maps e opção de incluir a localização atual, somente após autorização do cliente.
