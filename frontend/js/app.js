@@ -231,8 +231,11 @@ function getStockBadge(product) {
   if (!product.isAvailable || product.stock === 0) {
     return `<div class="product-stock out"><span>Esgotado</span></div>`;
   }
+  if (product.stock === 1) {
+    return `<span class="product-stock low">Última unidade!</span>`;
+  }
   if (product.stock <= 5) {
-    return `<span class="product-stock low">Últimas ${product.stock} un.</span>`;
+    return `<span class="product-stock low">Restam ${product.stock} un.</span>`;
   }
   return '';
 }
