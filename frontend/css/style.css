@@ -1083,18 +1083,6 @@ h1, h2, h3, h4, h5, h6 {
   color: var(--text-light);
 }
 
-.footer-credit-link {
-  color: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  transition: color 0.2s ease;
-}
-
-.footer-credit-link:hover {
-  color: var(--primary, #c2185b);
-  text-decoration: underline;
-}
-
 /* Cart Drawer */
 .cart-drawer {
   position: fixed;
@@ -1659,10 +1647,23 @@ h1, h2, h3, h4, h5, h6 {
 /* Checkout Modal */
 .checkout-modal {
   max-width: 500px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: calc(100dvh - 40px);
+}
+
+.checkout-modal .modal-header {
+  flex: 0 0 auto;
 }
 
 .checkout-form {
   padding: 30px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .checkout-address-row {
