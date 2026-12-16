@@ -28,6 +28,31 @@ let adminOrdersCursor = null;
 let adminOrdersHasMore = false;
 let adminOrdersLoading = false;
 const legacySeedProductIds = new Set(['1', '2', '3', '4', '5', '6', '7', '8']);
+const PRODUCT_IMAGE_FALLBACK = 'images/eliane-logo.png';
+let lastFocusedElement = null;
+
+function jsArg(value) {
+  return escapeHtml(JSON.stringify(String(value ?? '')));
+}
+
+function isProductBuyable(product) {
+  return Boolean(product?.isAvailable) && Number(product.stock) > 0;
+}
+
+function productImageAttrs(product) {
+  return `src="${escapeHtml(product.image || PRODUCT_IMAGE_FALLBACK)}" alt="${escapeHtml(product.name)}" onerror="this.onerror=null;this.src='${PRODUCT_IMAGE_FALLBACK}'"`;
+}
+
+function safeParseStored(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 // Inicialização
 document.addEventListener('DOMContentLoaded', async () => {
@@ -39,18 +64,114 @@ document.addEventListener('DOMContentLoaded', async () => {
   initHeader();
   initScrollNavigation();
   initAdminAccess();
+  initModalKeyboard();
+  openProductFromHash();
 });
 
 function initAdminAccess() {
   const openFromHash = () => {
     if (window.location.hash === '#admin') openAdmin();
+    else openProductFromHash();
   };
   window.addEventListener('hashchange', openFromHash);
   openFromHash();
 }
 
+function openProductFromHash() {
+  const match = window.location.hash.match(/^#produto=(.+)$/);
+  if (!match) return;
+  const productId = decodeURIComponent(match[1]);
+  if (products.some(product => String(product.id) === productId)) {
+    openProductModal(productId);
+  }
+}
+
+async function shareProduct(productId) {
+  const product = products.find(p => String(p.id) === String(productId));
+  const url = `${window.location.origin}${window.location.pathname}#produto=${encodeURIComponent(productId)}`;
+  const shareData = {
+    title: product ? `${product.name} | Loja da Eliane` : 'Loja da Eliane',
+    text: product ? `Olha esse produto na Loja da Eliane: ${product.name}` : 'Loja da Eliane',
+    url,
+  };
+  try {
+    if (navigator.share) {
+      await navigator.share(shareData);
+      return;
+    }
+    throw new Error('share indisponível');
+  } catch (error) {
+    if (error?.name === 'AbortError') return;
+    try {
+      await navigator.clipboard.writeText(url);
+      showNotification('Link do produto copiado!');
+    } catch {
+      showNotification(url, 'warning');
+    }
+  }
+}
+
+// Modais acessíveis: foco inicial, retorno de foco, Esc e Tab preso
+function openModal(modal) {
+  if (!modal) return;
+  if (!modal.classList.contains('active')) {
+    lastFocusedElement = document.activeElement;
+  }
+  modal.classList.add('active');
+  const focusable = modal.querySelector(
+    'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  );
+  (focusable || modal.querySelector('.modal-content'))?.focus?.();
+}
+
+function closeModal(modal) {
+  if (!modal) return;
+  modal.classList.remove('active');
+  if (lastFocusedElement && document.contains(lastFocusedElement)) {
+    lastFocusedElement.focus?.();
+  }
+  lastFocusedElement = null;
+}
+
+function initModalKeyboard() {
+  document.addEventListener('keydown', event => {
+    const activeModals = Array.from(document.querySelectorAll('.modal.active'));
+    const modal = activeModals[activeModals.length - 1];
+    if (!modal) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      const closers = {
+        productModal: closeProductModal,
+        checkoutModal: closeCheckout,
+        adminModal: closeAdmin,
+        productFormModal: closeProductForm,
+      };
+      (closers[modal.id] || (() => closeModal(modal)))();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = Array.from(modal.querySelectorAll(
+      'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter(el => el.offsetParent !== null || el === document.activeElement);
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+}
+
 // Produtos
 async function initProducts() {
+  const grid = document.getElementById('productsGrid');
+  if (grid) {
+    grid.innerHTML = '<p class="catalog-loading" style="grid-column: 1/-1;">Carregando produtos...</p>';
+  }
   try {
     const res = await fetch('/api/products');
     const data = await res.json();
@@ -60,11 +181,15 @@ async function initProducts() {
       return;
     }
   } catch {}
-  const stored = localStorage.getItem('natura_products');
-  if (!stored) {
+  const notice = document.getElementById('catalogNotice');
+  if (notice) {
+    notice.textContent = 'Não foi possível atualizar o catálogo agora; preços e estoque podem estar desatualizados. Confirmamos tudo no WhatsApp antes do pagamento.';
+    notice.hidden = false;
+  }
+  const storedProducts = safeParseStored('natura_products');
+  if (!storedProducts) {
     products = [...defaultProducts];
   } else {
-    const storedProducts = JSON.parse(stored);
     const defaultProductIds = new Set(defaultProducts.map(product => product.id));
     const customProducts = storedProducts.filter(product =>
       !legacySeedProductIds.has(product.id) && !defaultProductIds.has(product.id)
@@ -82,12 +207,16 @@ function saveProducts() {
 }
 
 function getFilteredProducts() {
-  const search = normalizeSearchText(document.getElementById('searchInput')?.value);
+  const words = normalizeSearchText(document.getElementById('searchInput')?.value)
+    .split(/\s+/)
+    .filter(Boolean);
   return products.filter(p => {
     const matchesCategory = currentCategory === 'all' || p.category === currentCategory;
     const matchesBrand = currentBrand === 'all' || p.brand?.toLowerCase() === currentBrand.toLowerCase();
-    const matchesSearch = normalizeSearchText(p.name).includes(search)
-      || normalizeSearchText(p.description).includes(search);
+    const haystack = normalizeSearchText(
+      [p.name, p.description, p.brand, categories[p.category] || p.category].join(' ')
+    );
+    const matchesSearch = words.every(word => haystack.includes(word));
     return matchesCategory && matchesBrand && matchesSearch;
   });
 }
@@ -109,7 +238,8 @@ function sortCatalogProducts(items) {
   if (sortOrder === 'price-desc') {
     return sortedItems.sort((a, b) => b.price - a.price || compareProductsByName(a, b));
   }
-  return sortedItems.sort(compareProductsByName);
+  return sortedItems.sort((a, b) =>
+    Number(isProductBuyable(b)) - Number(isProductBuyable(a)) || compareProductsByName(a, b));
 }
 
 function renderProducts() {
@@ -119,7 +249,11 @@ function renderProducts() {
   updateCategoryControls();
   updateHomepageBrandHighlight();
   const filtered = sortCatalogProducts(getFilteredProducts());
-  
+  const resultsCount = document.getElementById('resultsCount');
+  if (resultsCount) {
+    resultsCount.textContent = filtered.length === 1 ? '1 produto' : `${filtered.length} produtos`;
+  }
+
   if (filtered.length === 0) {
     grid.innerHTML = `
       <div class="cart-empty" style="grid-column: 1/-1;">
@@ -152,20 +286,32 @@ function renderNewArrivals() {
   grid.innerHTML = renderProductCards(latestProducts);
 }
 
+function handleProductCardKeydown(event, productId) {
+  if (event.target !== event.currentTarget) return;
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    openProductModal(productId);
+  }
+}
+
 function renderProductCards(items) {
   return items.map(product => `
-    <div class="product-card" onclick="openProductModal('${product.id}')">
+    <div class="product-card" tabindex="0" role="button"
+      aria-label="Ver detalhes de ${escapeHtml(product.name)}"
+      onclick="openProductModal(${jsArg(product.id)})"
+      onkeydown="handleProductCardKeydown(event, ${jsArg(product.id)})">
       <div class="product-image">
-        <img src="${product.image}" alt="${product.name}" loading="lazy">
-        <span class="product-badge">${product.brand}</span>
+        <img ${productImageAttrs(product)} width="600" height="600" loading="lazy">
+        <span class="product-badge">${escapeHtml(product.brand)}</span>
         ${getStockBadge(product)}
       </div>
       <div class="product-info">
-        <h3>${product.name}</h3>
+        <h3>${escapeHtml(product.name)}</h3>
         <div class="product-footer">
           <span class="product-price">${formatPrice(product.price)}</span>
-          <button class="btn-add" onclick="event.stopPropagation(); addToCart('${product.id}')" 
-            ${!product.isAvailable || product.stock === 0 ? 'disabled' : ''}>
+          <button type="button" class="btn-add" aria-label="Adicionar ${escapeHtml(product.name)} ao carrinho"
+            onclick="event.stopPropagation(); addToCart(${jsArg(product.id)})"
+            ${!isProductBuyable(product) ? 'disabled' : ''}>
             +
           </button>
         </div>
@@ -302,11 +448,11 @@ function openProductModal(productId) {
   body.innerHTML = `
     <div class="product-modal-content">
       <div class="product-modal-image">
-        <img src="${product.image}" alt="${product.name}">
+        <img ${productImageAttrs(product)} width="800" height="800">
       </div>
       <div class="product-modal-info">
-        <span class="brand">${product.brand}</span>
-        <h2>${product.name}</h2>
+        <span class="brand">${escapeHtml(product.brand)}</span>
+        <h2>${escapeHtml(product.name)}</h2>
         ${formatProductDescription(product.description)}
         <div class="price-stock">
           <span class="price">${formatPrice(product.price)}</span>
@@ -315,9 +461,9 @@ function openProductModal(productId) {
         <div class="quantity-selector">
           <label>Quantidade:</label>
           <div class="quantity-control">
-            <button id="modalQuantityMinus" onclick="updateModalQuantity(-1)" ${modalQuantity <= 1 ? 'disabled' : ''}>-</button>
+            <button type="button" id="modalQuantityMinus" aria-label="Diminuir quantidade" onclick="updateModalQuantity(-1)" ${modalQuantity <= 1 ? 'disabled' : ''}>-</button>
             <span id="modalQuantity">${modalQuantity}</span>
-            <button id="modalQuantityPlus" onclick="updateModalQuantity(1)" ${modalQuantity >= modalMaxQuantity ? 'disabled' : ''}>+</button>
+            <button type="button" id="modalQuantityPlus" aria-label="Aumentar quantidade" onclick="updateModalQuantity(1)" ${modalQuantity >= modalMaxQuantity ? 'disabled' : ''}>+</button>
           </div>
         </div>
         <p class="quantity-limit" id="modalQuantityLimit" aria-live="polite">
@@ -325,15 +471,19 @@ function openProductModal(productId) {
     ? `${alreadyInCart ? `Você já tem ${alreadyInCart} no carrinho. ` : ''}Estoque disponível para adicionar: ${modalMaxQuantity} ${modalMaxQuantity === 1 ? 'unidade' : 'unidades'}.`
     : 'O limite de estoque deste produto já está no carrinho.'}
         </p>
-        <button class="btn-primary" onclick="addModalToCart('${product.id}')" 
+        <button class="btn-primary" onclick="addModalToCart(${jsArg(product.id)})"
           ${!product.isAvailable || modalMaxQuantity === 0 ? 'disabled' : ''}>
           🛍 Adicionar ao Carrinho
+        </button>
+        <button type="button" class="btn-secondary btn-share-product" onclick="shareProduct(${jsArg(product.id)})">
+          Compartilhar produto
         </button>
       </div>
     </div>
   `;
   
-  modal.classList.add('active');
+  history.replaceState(null, '', `#produto=${encodeURIComponent(product.id)}`);
+  openModal(modal);
 }
 
 function formatProductDescription(description) {
@@ -352,7 +502,10 @@ function formatProductDescription(description) {
 }
 
 function closeProductModal() {
-  document.getElementById('productModal').classList.remove('active');
+  closeModal(document.getElementById('productModal'));
+  if (window.location.hash.startsWith('#produto=')) {
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
 }
 
 let modalQuantity = 1;
@@ -401,13 +554,28 @@ function getStockText(product) {
 
 // Carrinho
 function initCart() {
-  const stored = localStorage.getItem('natura_cart');
-  if (stored) {
-    const productById = new Map(products.map(product => [product.id, product]));
-    cart = JSON.parse(stored)
-      .filter(item => productById.has(item.product?.id))
-      .map(item => ({ ...item, product: productById.get(item.product.id) }))
-      .filter(item => item.quantity > 0);
+  const storedItems = safeParseStored('natura_cart');
+  if (storedItems) {
+    const productById = new Map(products.map(product => [String(product.id), product]));
+    let changed = false;
+    cart = storedItems.flatMap(item => {
+      const product = productById.get(String(item?.product?.id));
+      const quantity = Math.floor(Number(item?.quantity));
+      if (!product || !Number.isFinite(quantity) || quantity <= 0) {
+        changed = true;
+        return [];
+      }
+      if (!isProductBuyable(product)) {
+        changed = true;
+        return [];
+      }
+      const limitedQuantity = Math.min(quantity, Number(product.stock));
+      if (limitedQuantity !== quantity) changed = true;
+      return [{ product, quantity: limitedQuantity }];
+    });
+    if (changed) {
+      showNotification('Atualizamos seu carrinho conforme o estoque atual.', 'warning');
+    }
   }
   saveCart();
 }
@@ -440,7 +608,11 @@ function addToCart(productId, quantity = 1) {
   showNotification(quantityToAdd < requestedQuantity
     ? `Estoque limitado: adicionamos ${quantityToAdd} ${quantityToAdd === 1 ? 'unidade' : 'unidades'} disponíveis.`
     : 'Produto adicionado ao carrinho!',
-  quantityToAdd < requestedQuantity ? 'warning' : 'success');
+  quantityToAdd < requestedQuantity ? 'warning' : 'success',
+  { label: 'Ver carrinho', onClick: () => {
+      const drawer = document.getElementById('cartDrawer');
+      if (drawer && !drawer.classList.contains('active')) toggleCart();
+    } });
   return true;
 }
 
@@ -510,18 +682,18 @@ function renderCartItems() {
   container.innerHTML = cart.map(item => `
     <div class="cart-item">
       <div class="cart-item-image">
-        <img src="${item.product.image}" alt="${item.product.name}">
+        <img ${productImageAttrs(item.product)} width="120" height="120">
       </div>
       <div class="cart-item-info">
-        <h4>${item.product.name}</h4>
+        <h4>${escapeHtml(item.product.name)}</h4>
         <span class="price">${formatPrice(item.product.price)}</span>
         <div class="cart-item-actions">
           <div class="quantity-control">
-            <button onclick="updateCartQuantity('${item.product.id}', -1)">-</button>
+            <button type="button" aria-label="Diminuir quantidade de ${escapeHtml(item.product.name)}" onclick="updateCartQuantity(${jsArg(item.product.id)}, -1)">-</button>
             <span>${item.quantity}</span>
-            <button onclick="updateCartQuantity('${item.product.id}', 1)">+</button>
+            <button type="button" aria-label="Aumentar quantidade de ${escapeHtml(item.product.name)}" onclick="updateCartQuantity(${jsArg(item.product.id)}, 1)">+</button>
           </div>
-          <button class="btn-remove" onclick="removeFromCart('${item.product.id}')">🗑</button>
+          <button type="button" class="btn-remove" aria-label="Remover ${escapeHtml(item.product.name)} do carrinho" onclick="removeFromCart(${jsArg(item.product.id)})">🗑</button>
         </div>
       </div>
     </div>
@@ -807,13 +979,14 @@ function openCheckout() {
 
   const modal = document.getElementById('checkoutModal');
   handleDeliveryMethodChange();
+  renderCheckoutSummary();
 
-  modal.classList.add('active');
+  openModal(modal);
 }
 
 function closeCheckout() {
   if (checkoutSubmitting) return;
-  document.getElementById('checkoutModal').classList.remove('active');
+  closeModal(document.getElementById('checkoutModal'));
   checkoutCoordinates = null;
   checkoutRequestId = null;
   const locationStatus = document.getElementById('checkoutLocationStatus');
@@ -1012,8 +1185,8 @@ async function handleCheckout(e) {
 
 function buildOrderWhatsAppUrl(order) {
   const paymentLabels = {
-    pix: 'PIX',
-    dinheiro: 'Espécie',
+    pix: 'Pix',
+    dinheiro: 'Dinheiro',
     cartao: 'Cartão',
   };
   const deliveryMethod = order.deliveryMethod || 'scheduled';
@@ -1108,7 +1281,7 @@ function buildOrderWhatsAppUrl(order) {
 
 // Admin
 async function openAdmin() {
-  document.getElementById('adminModal').classList.add('active');
+  openModal(document.getElementById('adminModal'));
   showAdminLogin();
 
   try {
@@ -1128,7 +1301,10 @@ async function openAdmin() {
 }
 
 function closeAdmin() {
-  document.getElementById('adminModal').classList.remove('active');
+  closeModal(document.getElementById('adminModal'));
+  if (window.location.hash === '#admin') {
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  }
 }
 
 function showAdminLogin() {
@@ -1242,15 +1418,15 @@ function renderAdminProducts() {
   
   container.innerHTML = sortProductsAlphabetically(products).map(product => `
     <div class="admin-product-item">
-      <img src="${product.image}" alt="${product.name}">
+      <img ${productImageAttrs(product)} width="50" height="50">
       <div class="admin-product-info">
-        <h4>${product.name}</h4>
-        <span>${product.brand} • ${categories[product.category]}</span>
+        <h4>${escapeHtml(product.name)}</h4>
+        <span>${escapeHtml(product.brand)} • ${escapeHtml(categories[product.category] || product.category)}</span>
       </div>
       <span class="admin-product-price">${formatPrice(product.price)}</span>
       <div class="admin-product-actions">
-        <button class="btn-edit" onclick="editProduct('${product.id}')">✏</button>
-        <button class="btn-delete" onclick="deleteProduct('${product.id}')">🗑</button>
+        <button type="button" class="btn-edit" aria-label="Editar ${escapeHtml(product.name)}" onclick="editProduct(${jsArg(product.id)})">✏</button>
+        <button type="button" class="btn-delete" aria-label="Excluir ${escapeHtml(product.name)}" onclick="deleteProduct(${jsArg(product.id)})">🗑</button>
       </div>
     </div>
   `).join('');
@@ -1476,7 +1652,7 @@ function renderAdminOrders() {
           ${items.map(item => `<li>${escapeHtml(item.quantity)}x ${escapeHtml(item.name)} — ${formatPrice(item.lineTotal)}</li>`).join('')}
         </ul>
         <div class="admin-order-total">
-          <span>${escapeHtml({ pix: 'PIX', dinheiro: 'Espécie', cartao: 'Cartão' }[order.paymentMethod] || order.paymentMethod)}</span>
+          <span>${escapeHtml({ pix: 'Pix', dinheiro: 'Dinheiro', cartao: 'Cartão' }[order.paymentMethod] || order.paymentMethod)}</span>
           <span>${order.deliveryFeeStatus === 'to_confirm' ? 'Total parcial: ' : ''}${formatPrice(order.total)}</span>
         </div>
       </article>
@@ -1602,7 +1778,7 @@ function showAddProductForm() {
   }
   document.getElementById('productAvailable').checked = true;
   
-  document.getElementById('productFormModal').classList.add('active');
+  openModal(document.getElementById('productFormModal'));
 }
 
 function editProduct(productId) {
@@ -1632,11 +1808,11 @@ function editProduct(productId) {
     setImagePreview(product.image);
   }
   
-  document.getElementById('productFormModal').classList.add('active');
+  openModal(document.getElementById('productFormModal'));
 }
 
 function closeProductForm() {
-  document.getElementById('productFormModal').classList.remove('active');
+  closeModal(document.getElementById('productFormModal'));
 }
 
 async function handleProductFormSubmit(e) {
@@ -1908,7 +2084,7 @@ function escapeHtml(value) {
   })[character]);
 }
 
-function showNotification(message, type = 'success') {
+function showNotification(message, type = 'success', action = null) {
   // Cria elemento de notificação
   const notification = document.createElement('div');
   notification.style.cssText = `
@@ -1924,8 +2100,25 @@ function showNotification(message, type = 'success') {
     font-size: 14px;
     animation: slideIn 0.3s ease;
   `;
-  notification.textContent = message;
-  
+  notification.setAttribute('role', 'status');
+  const messageSpan = document.createElement('span');
+  messageSpan.textContent = message;
+  notification.appendChild(messageSpan);
+  if (action?.label && typeof action.onClick === 'function') {
+    notification.style.display = 'flex';
+    notification.style.alignItems = 'center';
+    notification.style.gap = '12px';
+    const actionButton = document.createElement('button');
+    actionButton.type = 'button';
+    actionButton.textContent = action.label;
+    actionButton.style.cssText = 'border:0;border-radius:50px;padding:6px 14px;background:white;color:var(--primary-dark,#8a3b52);font-weight:700;cursor:pointer;white-space:nowrap;';
+    actionButton.addEventListener('click', () => {
+      notification.remove();
+      action.onClick();
+    });
+    notification.appendChild(actionButton);
+  }
+
   document.body.appendChild(notification);
   
   setTimeout(() => {
