@@ -1,10 +1,15 @@
 # Loja da Eliane
 
-Catálogo responsivo de produtos de beleza Natura, Avon e O Boticário. O cliente pode pesquisar e filtrar os produtos, montar um carrinho e enviar o pedido para o WhatsApp da loja.
+Catálogo responsivo de produtos de beleza Natura, Avon e O Boticário, publicado em **https://lojadaeliane.com.br/** (o endereço com `www` também serve a loja; a divulgação usa o endereço sem `www`). O cliente pode pesquisar e filtrar os produtos, montar um carrinho e enviar o pedido para o WhatsApp da loja. Atendimento todos os dias, das 9h às 20h; retirada na Cidade Nova, Manaus - AM.
 
 ## Funcionalidades
 
-- Catálogo responsivo, com busca e ordenação alfabética ou por preço (menor/maior).
+- Ordem da página: banner → faixa de confiança (entrega em Manaus a partir de R$ 10, retirada grátis na Cidade Nova, Pix/dinheiro/cartão) → Catálogo → Novidades → Sobre → Contato.
+- Catálogo responsivo, com busca por palavras (todas precisam bater) em nome, descrição, marca e categoria, sem acento — por exemplo, “kit natura” e “ilia” encontram os produtos. Contagem de resultados junto aos filtros e ordenação alfabética ou por preço (menor/maior); esgotados aparecem por último.
+- Link direto e compartilhável de produto (`#produto=<id>`) que abre o modal do produto ao carregar, com botão “Compartilhar produto” no modal.
+- Estado “Carregando produtos...” enquanto a API responde; carrinho salvo revalidado contra o estoque atual ao reabrir o site.
+- SEO e compartilhamento: título e descrição com cidade/marcas, Open Graph/Twitter Card com imagem, canonical, dados estruturados da loja (JSON-LD), `robots.txt` e `sitemap.xml`.
+- Cabeçalhos fixos nos modais de checkout, edição de produto e painel administrativo (título, botão de fechar e abas Pedidos/Produtos parados no topo; só o conteúdo rola).
 - Seção de novidades com os quatro produtos disponíveis adicionados mais recentemente.
 - Filtros combináveis por categoria (Perfumes, Colônias, KITs, Cabelo, Corpo, Maquiagem e Skincare) e marca.
 - Detalhes do produto, preço, disponibilidade e quantidade em estoque.
@@ -50,6 +55,8 @@ backend/
 frontend/
   index.html          Página e formulários da loja
   politicas.html      Informações públicas de entrega, trocas e privacidade
+  robots.txt          Regras para buscadores
+  sitemap.xml         Mapa do site para buscadores
   css/style.css       Estilos responsivos
   js/app.js           Catálogo, filtros, carrinho, checkout e administração
   js/data.js          Produtos iniciais e configurações do frontend
@@ -153,7 +160,7 @@ O frontend aguarda o upload da imagem antes de salvar o produto. Se o upload fal
 
 1. Ao abrir a loja, o frontend tenta carregar `/api/products`.
 2. Se a API estiver indisponível, usa os produtos padrão e o cache local do navegador como alternativa de visualização.
-3. O cliente pode filtrar por marca/categoria e pesquisar pelo nome ou descrição.
+3. O cliente pode filtrar por marca/categoria e pesquisar por palavras em nome, descrição, marca e categoria.
 4. O carrinho fica no `localStorage` do navegador; não é compartilhado entre dispositivos.
 5. No checkout, o cliente escolhe entrega programada, entrega imediata via Uber ou retirada. Nas entregas, o CEP pode preencher rua, bairro e cidade; o cliente confirma o endereço e informa o número para estimar a distância e a taxa da programada. Na retirada, o endereço não é exigido.
 6. O cliente precisa autorizar o armazenamento dos dados de contato e entrega para registrar o pedido. A localização só é armazenada quando ele a solicita e concede permissão.
@@ -162,7 +169,7 @@ O frontend aguarda o upload da imagem antes de salvar o produto. Se o upload fal
 
 ## Administração e segurança
 
-O acesso administrativo fica no próprio site, pelo link discreto **Área da loja** no rodapé ou pelo endereço com `#admin` no final (por exemplo, `https://site-aninha-sandy.vercel.app/#admin`); não há botão administrativo no topo da vitrine. O painel é dividido nas abas **Pedidos** (busca, filtros, atualização de status, atalho manual para WhatsApp e exclusão) e **Produtos** (resumo do estoque, cadastro, edição e remoção). A consultora carrega o histórico completo de pedidos em páginas de até 100 registros. Cada pedido oferece um atalho para abrir o WhatsApp do cliente com uma mensagem sobre o status atual já preenchida; a consultora revisa e envia manualmente, sem integração paga com a API do WhatsApp. As reservas vencem após uma hora, mas o histórico dos pedidos permanece até a remoção; pedidos recebidos vencidos precisam passar por nova validação de estoque para confirmação. Pedidos confirmados devem ser cancelados antes de excluídos, para que o estoque seja devolvido corretamente. O cliente não precisa de conta e acompanha o pedido pelo WhatsApp.
+O acesso administrativo fica no próprio site, pelo link discreto **Área da loja** no rodapé ou pelo endereço com `#admin` no final (por exemplo, `https://lojadaeliane.com.br/#admin`); não há botão administrativo no topo da vitrine. O painel é dividido nas abas **Pedidos** (busca, filtros, atualização de status, atalho manual para WhatsApp e exclusão) e **Produtos** (resumo do estoque, cadastro, edição e remoção). A consultora carrega o histórico completo de pedidos em páginas de até 100 registros. Cada pedido oferece um atalho para abrir o WhatsApp do cliente com uma mensagem sobre o status atual já preenchida; a consultora revisa e envia manualmente, sem integração paga com a API do WhatsApp. As reservas vencem após uma hora, mas o histórico dos pedidos permanece até a remoção; pedidos recebidos vencidos precisam passar por nova validação de estoque para confirmação. Pedidos confirmados devem ser cancelados antes de excluídos, para que o estoque seja devolvido corretamente. O cliente não precisa de conta e acompanha o pedido pelo WhatsApp.
 
 A autenticação é validada pelo servidor; operações de escrita no catálogo, upload de imagens e rotas administrativas de pedidos exigem uma sessão assinada. O cookie é `HttpOnly`, `SameSite=Strict`, tem validade de oito horas e é marcado `Secure` em produção. O endpoint público de criação de pedido valida o consentimento, os dados e os produtos/preços no banco. As rotas de leitura do catálogo permanecem públicas para os clientes.
 
@@ -182,6 +189,6 @@ O projeto é publicado na Vercel a partir da branch `main` do GitHub. Após envi
 
 - Os produtos iniciais e as configurações de entrega e WhatsApp ficam em `frontend/js/data.js`; o catálogo persistente usado em produção fica no banco Neon. As regras de entrega também existem em `api/_lib/delivery.js`, onde o servidor recalcula a taxa — ao alterar faixas, limite de benefício ou coordenadas da loja, atualize os dois lados para manter tela, API e mensagem do WhatsApp consistentes.
 - O CEP é consultado no ViaCEP e o endereço é geocodificado no Nominatim/OpenStreetMap apenas para estimar a distância em linha reta; se a estimativa falhar ou passar de 20 km, a entrega programada fica como valor a confirmar no WhatsApp, sem taxa automática.
-- O filtro aceita as marcas Natura, Avon e O Boticário. Os produtos de O Boticário devem ser cadastrados pela área administrativa; não há itens dessa marca na lista inicial de produtos.
+- O filtro aceita as marcas Natura, Avon e O Boticário. A categoria Maquiagem fica oculta enquanto não houver produto de maquiagem cadastrado.
 - A localização precisa do aparelho depende de permissão do cliente e de contexto seguro (HTTPS ou `localhost`).
 - Não adicione senhas, tokens, strings de conexão ou dados pessoais de clientes aos arquivos versionados.
