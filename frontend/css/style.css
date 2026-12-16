@@ -1664,6 +1664,12 @@ h1, h2, h3, h4, h5, h6 {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
+  scroll-padding-top: 16px;
+}
+
+.checkout-form .payment-option,
+.checkout-form .form-group {
+  scroll-margin-top: 16px;
 }
 
 .checkout-address-row {
