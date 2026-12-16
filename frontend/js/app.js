@@ -1138,7 +1138,7 @@ function showAdminLogin() {
 
 function showAdminPanel() {
   document.getElementById('adminLogin').style.display = 'none';
-  document.getElementById('adminPanel').style.display = 'block';
+  document.getElementById('adminPanel').style.display = 'flex';
   switchAdminTab('orders');
   updateAdminStats();
   renderAdminProducts();
