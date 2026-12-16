@@ -2334,10 +2334,23 @@ h1, h2, h3, h4, h5, h6 {
 /* Product Form Modal */
 .product-form-modal {
   max-width: 600px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: calc(100dvh - 40px);
+}
+
+.product-form-modal .modal-header {
+  flex: 0 0 auto;
 }
 
 .product-form {
   padding: 30px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .form-check {
